@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Secrets
+backend/serviceAccountKey.json
+backend/venv/
+.env
