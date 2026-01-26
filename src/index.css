@@ -1,0 +1,195 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Montserrat:wght@500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Deep Navy & Charcoal Theme */
+    --background: 222 47% 6%;
+    --foreground: 210 40% 98%;
+
+    --card: 222 47% 8%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222 47% 8%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 217 91% 60%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 217 33% 17%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 65%;
+
+    --accent: 217 33% 17%;
+    --accent-foreground: 210 40% 98%;
+
+    /* Success - Emerald */
+    --success: 142 76% 36%;
+    --success-foreground: 210 40% 98%;
+    --success-glow: 142 76% 45%;
+
+    /* Critical - Rose */
+    --critical: 347 77% 50%;
+    --critical-foreground: 210 40% 98%;
+    --critical-glow: 347 77% 60%;
+
+    --destructive: 347 77% 50%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217 33% 20%;
+    --input: 217 33% 17%;
+    --ring: 217 91% 60%;
+
+    --radius: 0.75rem;
+
+    /* Glass effects */
+    --glass-bg: 222 47% 11% / 0.6;
+    --glass-border: 217 33% 30% / 0.3;
+    --glass-highlight: 210 40% 98% / 0.05;
+
+    /* Scanning animation */
+    --scan-color: 142 76% 50%;
+    --scan-glow: 0 0 20px hsl(142 76% 50% / 0.8);
+
+    /* Sidebar */
+    --sidebar-background: 222 47% 7%;
+    --sidebar-foreground: 215 20% 65%;
+    --sidebar-primary: 217 91% 60%;
+    --sidebar-primary-foreground: 210 40% 98%;
+    --sidebar-accent: 217 33% 15%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217 33% 15%;
+    --sidebar-ring: 217 91% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', sans-serif;
+    background: linear-gradient(135deg, hsl(222 47% 6%) 0%, hsl(222 47% 4%) 100%);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Montserrat', sans-serif;
+  }
+}
+
+@layer components {
+  /* Glassmorphism card */
+  .glass-card {
+    @apply relative overflow-hidden rounded-xl;
+    background: hsl(var(--glass-bg));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid hsl(var(--glass-border));
+  }
+
+  .glass-card::before {
+    content: '';
+    @apply absolute inset-0 pointer-events-none;
+    background: linear-gradient(
+      135deg,
+      hsl(var(--glass-highlight)) 0%,
+      transparent 50%
+    );
+  }
+
+  /* Neumorphic button */
+  .neo-button {
+    @apply relative px-6 py-3 rounded-xl font-medium transition-all duration-300;
+    background: linear-gradient(145deg, hsl(217 33% 17%), hsl(222 47% 8%));
+    box-shadow: 
+      6px 6px 12px hsl(222 47% 4% / 0.8),
+      -6px -6px 12px hsl(217 33% 20% / 0.3);
+  }
+
+  .neo-button:hover {
+    box-shadow: 
+      4px 4px 8px hsl(222 47% 4% / 0.8),
+      -4px -4px 8px hsl(217 33% 20% / 0.3);
+  }
+
+  .neo-button:active {
+    box-shadow: 
+      inset 4px 4px 8px hsl(222 47% 4% / 0.8),
+      inset -4px -4px 8px hsl(217 33% 20% / 0.3);
+  }
+
+  /* Glowing toggle */
+  .glow-success {
+    box-shadow: 0 0 30px hsl(var(--success) / 0.5), 0 0 60px hsl(var(--success) / 0.3);
+  }
+
+  .glow-critical {
+    box-shadow: 0 0 30px hsl(var(--critical) / 0.5), 0 0 60px hsl(var(--critical) / 0.3);
+  }
+
+  /* Scanning animation */
+  @keyframes scan-pulse {
+    0%, 100% {
+      transform: translateY(-100%);
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    90% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(400%);
+      opacity: 0;
+    }
+  }
+
+  .scan-line {
+    animation: scan-pulse 2.5s ease-in-out infinite;
+  }
+
+  /* Pulse ring animation */
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(0.95);
+      opacity: 1;
+    }
+    50% {
+      transform: scale(1.05);
+      opacity: 0.5;
+    }
+    100% {
+      transform: scale(0.95);
+      opacity: 1;
+    }
+  }
+
+  .pulse-ring {
+    animation: pulse-ring 2s ease-in-out infinite;
+  }
+
+  /* Gradient text */
+  .gradient-text {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, hsl(217 91% 60%), hsl(142 76% 50%));
+  }
+
+  /* Metric value glow */
+  .metric-glow {
+    text-shadow: 0 0 20px hsl(217 91% 60% / 0.5);
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
