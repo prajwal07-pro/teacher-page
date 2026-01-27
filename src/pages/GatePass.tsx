@@ -1,218 +1,266 @@
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Clock, User, MapPin, Check, X } from 'lucide-react';
-import Sidebar from '@/components/layout/Sidebar';
-import { db } from '@/lib/firebase';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { motion } from 'framer-motion';
+import { Shield, Clock, CheckCircle, XCircle, User, CalendarDays } from 'lucide-react';
 import { toast } from 'sonner';
+import { db } from '@/lib/firebase';
+import { collection, query, orderBy, getDocs, doc, updateDoc, getDoc } from 'firebase/firestore';
+import Sidebar from '@/components/layout/Sidebar';
+
+// 1. Define Interface matching YOUR Firestore structure
+interface GatePassRequest {
+  id: string;
+  userId: string;
+  reason: string;
+  status: string; // "PENDING", "APPROVED", "REJECTED"
+  
+  // Timestamps from Firestore
+  outTime: string;        
+  expectedReturn: string; 
+  createdAt: any;
+
+  // Joined Data (Fetched from 'users' collection)
+  studentName: string;
+  department: string;
+  semester: string;
+}
 
 interface GatePassProps {
+  user: any;
   onLogout: () => void;
-  user: {
-    uid: string;
-    full_name: string;
-    email: string;
-    role: string;
-    branch: string;
-  };
 }
 
-interface PassRequest {
-  id: string;
-  studentName: string;
-  studentId: string;
-  reason: string;
-  destination: string;
-  requestTime: any;
-  status: 'pending' | 'approved' | 'rejected';
-}
+const GatePass = ({ user, onLogout }: GatePassProps) => {
+  const [requests, setRequests] = useState<GatePassRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState('all'); // 'all', 'PENDING', 'APPROVED', 'REJECTED'
 
-const GatePass = ({ onLogout, user }: GatePassProps) => {
-  const [requests, setRequests] = useState<PassRequest[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    if (!user?.branch) return;
-
-    const q = query(
-      collection(db, "gate_passes"),
-      where("branch", "==", user.branch)
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const passes = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as PassRequest[];
-
-      // Sort: pending first, then by time
-      setRequests(passes.sort((a, b) => {
-        if (a.status === 'pending' && b.status !== 'pending') return -1;
-        if (a.status !== 'pending' && b.status === 'pending') return 1;
-        return 0;
-      }));
-      setIsLoading(false);
+  // Helper: Format Firestore Timestamp to readable string
+  const formatTime = (timestamp: any) => {
+    if (!timestamp) return "N/A";
+    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+    return date.toLocaleString('en-IN', {
+        day: '2-digit', month: 'short', 
+        hour: '2-digit', minute: '2-digit', hour12: true 
     });
+  };
 
-    return () => unsubscribe();
-  }, [user.branch]);
+  // 2. Fetch Requests & Join with User Data
+  useEffect(() => {
+    fetchRequests();
+  }, []);
 
-  const handleAction = async (id: string, action: 'approved' | 'rejected') => {
+  const fetchRequests = async () => {
     try {
-      const response = await fetch('http://172.20.10.2:8000/gate-pass/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pass_id: id,
-          status: action
-        })
+      // Get all Gate Passes
+      const q = query(collection(db, "gate_passes"), orderBy("createdAt", "desc"));
+      const querySnapshot = await getDocs(q);
+      
+      const fullDataPromises = querySnapshot.docs.map(async (passDoc) => {
+        const passData = passDoc.data();
+        
+        // Fetch the Student Details using 'userId'
+        let studentName = "Unknown Student";
+        let department = "N/A";
+        let semester = "N/A";
+
+        if (passData.userId) {
+            try {
+                const userDocRef = doc(db, "users", passData.userId);
+                const userDoc = await getDoc(userDocRef);
+                if (userDoc.exists()) {
+                    const userData = userDoc.data();
+                    studentName = userData.full_name || userData.name || "Unknown";
+                    department = userData.department || userData.branch || "General";
+                    semester = userData.semester || "N/A";
+                }
+            } catch (err) {
+                console.log("Error fetching user details for pass:", passDoc.id);
+            }
+        }
+
+        return {
+          id: passDoc.id,
+          userId: passData.userId,
+          reason: passData.reason,
+          status: passData.status, 
+          outTime: formatTime(passData.outTime),
+          expectedReturn: formatTime(passData.expectedReturn),
+          createdAt: passData.createdAt,
+          studentName,
+          department,
+          semester
+        } as GatePassRequest;
       });
 
-      if (response.ok) {
-        toast.success(`Request ${action}`);
-      } else {
-        toast.error('Failed to update status');
-      }
-    } catch (err) {
-      toast.error('Security hub unreachable');
+      const resolvedData = await Promise.all(fullDataPromises);
+      setRequests(resolvedData);
+
+    } catch (error) {
+      console.error("Error fetching gate passes:", error);
+      toast.error("Failed to load gate pass requests");
+    } finally {
+      setLoading(false);
     }
   };
 
-  const pendingCount = requests.filter(r => r.status === 'pending').length;
+  // 3. Update Status (Strictly updates the existing document)
+  const handleStatusUpdate = async (id: string, newStatus: 'APPROVED' | 'REJECTED') => {
+    try {
+      // Reference the specific document in the 'gate_passes' collection
+      const passRef = doc(db, "gate_passes", id);
+      
+      // Update ONLY the status field in that document
+      await updateDoc(passRef, {
+        status: newStatus,
+        actionBy: user?.full_name || "Admin" 
+      });
+
+      // Update local state immediately so you see the change without refreshing
+      setRequests(prev => prev.map(req => 
+        req.id === id ? { ...req, status: newStatus } : req
+      ));
+
+      toast.success(`Request marked as ${newStatus}`);
+    } catch (error) {
+      console.error("Error updating status:", error);
+      toast.error("Failed to update status");
+    }
+  };
+
+  // Filter logic (Case insensitive check for safety)
+  const filteredRequests = requests.filter(req => {
+    if (filter === 'all') return true;
+    return req.status?.toUpperCase() === filter;
+  });
 
   return (
-    <div className="min-h-screen flex">
-      <Sidebar onLogout={onLogout} />
+    <div className="flex h-screen bg-background relative overflow-hidden">
+      <Sidebar user={user} onLogout={onLogout} />
 
-      <main className="flex-1 ml-64 p-8 transition-all duration-300">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex items-center justify-between mb-8"
-        >
+      <main className="flex-1 overflow-y-auto p-6 space-y-6 lg:ml-64 w-full">
+        {/* Header */}
+        <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
           <div>
-            <h1 className="text-3xl font-display font-bold text-foreground mb-2">
-              Gate Pass Approvals
-            </h1>
-            <p className="text-muted-foreground">
-              Review and approve student gate pass requests
-            </p>
+            <h1 className="text-2xl font-bold font-display text-foreground">Digital Gate Pass</h1>
+            <p className="text-muted-foreground">Approve or reject student exit requests</p>
           </div>
-          <div className="glass-card px-4 py-2 flex items-center gap-2">
-            <motion.div
-              animate={{ scale: [1, 1.2, 1] }}
-              transition={{ duration: 1.5, repeat: Infinity }}
-              className="w-2 h-2 rounded-full bg-primary"
-            />
-            <span className="text-sm text-foreground">{pendingCount} Pending</span>
-          </div>
-        </motion.div>
 
-        <div className="grid gap-4">
-          <AnimatePresence mode="popLayout">
-            {isLoading ? (
-              <div className="flex flex-col items-center justify-center p-20 glass-card">
-                <div className="w-12 h-12 border-4 border-primary/30 border-t-primary rounded-full animate-spin mb-4" />
-                <p className="text-muted-foreground uppercase tracking-widest text-xs font-bold">Scanning Secure Logs...</p>
-              </div>
-            ) : requests.length === 0 ? (
-              <div className="flex flex-col items-center justify-center p-20 glass-card text-center">
-                <div className="p-4 rounded-2xl bg-white/5 border border-white/10 mb-6">
-                  <Shield className="w-12 h-12 text-muted-foreground/30" />
-                </div>
-                <h3 className="text-lg font-semibold text-foreground">All Clear</h3>
-                <p className="text-sm text-muted-foreground max-w-xs mt-2">
-                  No pending gate pass requests for the {user.branch} branch.
-                </p>
-              </div>
-            ) : (
-              requests.map((request, index) => (
-                <motion.div
-                  key={request.id}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  transition={{ delay: index * 0.1 }}
-                  layout
-                  className={`glass-card p-6 border-l-4 ${request.status === 'approved'
-                    ? 'border-l-success shadow-lg shadow-success/5'
-                    : request.status === 'rejected'
-                      ? 'border-l-critical shadow-lg shadow-critical/5'
-                      : 'border-l-primary shadow-lg shadow-primary/5'
-                    }`}
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-start gap-4">
-                      <div className="p-3 rounded-xl bg-secondary/50 border border-border">
-                        <User className="w-6 h-6 text-foreground" />
-                      </div>
-                      <div>
+          <div className="flex gap-2 bg-white/5 p-1 rounded-lg border border-white/10">
+            {['all', 'PENDING', 'APPROVED', 'REJECTED'].map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors capitalize ${
+                  filter === f 
+                    ? 'bg-primary text-primary-foreground shadow-sm' 
+                    : 'text-muted-foreground hover:text-foreground hover:bg-white/5'
+                }`}
+              >
+                {f.toLowerCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Requests List */}
+        <div className="glass-card overflow-hidden">
+          {loading ? (
+             <div className="p-12 text-center text-muted-foreground">Loading requests...</div>
+          ) : requests.length === 0 ? (
+             <div className="p-12 text-center text-muted-foreground">No gate pass requests found.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-white/10 bg-white/5">
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Student Details</th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Reason & Duration</th>
+                    <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-4 text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {filteredRequests.map((request) => (
+                    <motion.tr 
+                      key={request.id}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="hover:bg-white/5 transition-colors group"
+                    >
+                      {/* Student Details */}
+                      <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <h3 className="text-lg font-semibold text-foreground">{request.studentName}</h3>
-                          {request.status === 'pending' && (
-                            <span className="flex h-2 w-2 rounded-full bg-primary animate-pulse" />
-                          )}
-                        </div>
-                        <p className="text-sm text-muted-foreground">{request.studentId}</p>
-
-                        <div className="mt-3 space-y-2">
-                          <p className="text-sm text-foreground">
-                            <span className="text-muted-foreground">Reason:</span> {request.reason}
-                          </p>
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <MapPin className="w-4 h-4" />
-                            <span className="text-sm">{request.destination}</span>
+                          <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center text-blue-300 font-bold">
+                            {request.studentName.charAt(0)}
                           </div>
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <Clock className="w-4 h-4" />
-                            <span className="text-sm">
-                              {request.requestTime?.seconds
-                                ? new Date(request.requestTime.seconds * 1000).toLocaleString()
-                                : 'Just now'}
+                          <div>
+                            <div className="font-medium text-foreground">{request.studentName}</div>
+                            <div className="text-xs text-muted-foreground">{request.department} • {request.semester}</div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Reason & Time */}
+                      <td className="px-6 py-4">
+                        <div className="space-y-1">
+                          <p className="text-sm text-foreground font-medium truncate max-w-[200px]" title={request.reason}>
+                            {request.reason}
+                          </p>
+                          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                            <span className="flex items-center gap-1 text-yellow-500/80">
+                               <Clock className="w-3 h-3" /> Out: {request.outTime}
+                            </span>
+                            <span className="flex items-center gap-1 text-blue-500/80">
+                               <CalendarDays className="w-3 h-3" /> In: {request.expectedReturn}
                             </span>
                           </div>
                         </div>
-                      </div>
-                    </div>
+                      </td>
 
-                    <div className="flex items-center gap-3">
-                      {request.status === 'pending' ? (
-                        <>
-                          <motion.button
-                            whileHover={{ scale: 1.05 }}
-                            whileTap={{ scale: 0.95 }}
-                            onClick={() => handleAction(request.id, 'approved')}
-                            className="p-3 rounded-xl bg-success/10 border border-success/20 text-success hover:bg-success/20 transition-colors"
-                            title="Approve Exit"
-                          >
-                            <Check className="w-5 h-5" />
-                          </motion.button>
-                          <motion.button
-                            whileHover={{ scale: 1.05 }}
-                            whileTap={{ scale: 0.95 }}
-                            onClick={() => handleAction(request.id, 'rejected')}
-                            className="p-3 rounded-xl bg-critical/10 border border-critical/20 text-critical hover:bg-critical/20 transition-colors"
-                            title="Reject Request"
-                          >
-                            <X className="w-5 h-5" />
-                          </motion.button>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-end gap-1">
-                          <span className={`px-4 py-1 rounded-full text-xs font-bold uppercase tracking-widest ${request.status === 'approved'
-                            ? 'bg-success/10 text-success'
-                            : 'bg-critical/10 text-critical'
-                            }`}>
-                            {request.status}
+                      {/* Status Badge */}
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                          request.status === 'APPROVED' 
+                            ? 'bg-green-500/10 text-green-500 border-green-500/20'
+                            : request.status === 'REJECTED'
+                            ? 'bg-red-500/10 text-red-500 border-red-500/20'
+                            : 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20'
+                        }`}>
+                          {request.status}
+                        </span>
+                      </td>
+
+                      {/* Action Buttons */}
+                      <td className="px-6 py-4 text-right">
+                        {request.status === 'PENDING' ? (
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => handleStatusUpdate(request.id, 'APPROVED')}
+                              className="p-2 rounded-lg bg-green-500/10 text-green-500 hover:bg-green-500 hover:text-white transition-all border border-green-500/20"
+                              title="Approve"
+                            >
+                              <CheckCircle className="w-5 h-5" />
+                            </button>
+                            <button
+                              onClick={() => handleStatusUpdate(request.id, 'REJECTED')}
+                              className="p-2 rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all border border-red-500/20"
+                              title="Reject"
+                            >
+                              <XCircle className="w-5 h-5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">
+                            {request.status === 'APPROVED' ? 'Granted' : 'Denied'}
                           </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </motion.div>
-              ))
-            )}
-          </AnimatePresence>
+                        )}
+                      </td>
+                    </motion.tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </main>
     </div>

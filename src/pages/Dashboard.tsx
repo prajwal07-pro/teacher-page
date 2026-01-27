@@ -132,14 +132,15 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
           </motion.div>
         </div>
 
-        {/* Quick Toggle Section */}
+        {/* Quick Toggle Section
         <div className="mb-8">
           <StatusToggle
             initialStatus={false}
             teacherId={user.uid}
+            teacherName={user.full_name}
             subject="Advanced Data Structures"
           />
-        </div>
+        </div> */}
 
         {/* Metrics Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
@@ -178,7 +179,7 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
         </div>
 
         {/* Attendance Visualizer */}
-        <div className="glass-card p-8 mb-8">
+        {/* <div className="glass-card p-8 mb-8">
           <div className="flex items-center justify-between mb-8">
             <h3 className="text-xl font-display font-bold text-foreground">Live Attendance Visualization</h3>
             <span className="text-xs bg-primary/10 text-primary px-3 py-1 rounded-full font-bold uppercase tracking-widest leading-none">Realtime Sync</span>
@@ -189,9 +190,9 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
             <AttendanceRing percentage={64} label="Evening Shift" color="hsl(var(--critical))" />
             <AttendanceRing percentage={81} label="Total Average" color="hsl(var(--foreground))" />
           </div>
-        </div>
+        </div> */}
 
-        {/* Bottom Section */}
+        {/* Bottom Section
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <NextClassCard
             subject="Advanced Data Structures"
@@ -201,10 +202,53 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
             delay={0.5}
           />
           <BusMap />
+        </div> */}
+        {/* Announcements Section */}
+        <div className="mb-8">
+          <h3 className="text-xl font-display font-bold text-foreground mb-4">Latest Announcements</h3>
+          <AnnouncementsList />
         </div>
       </main>
     </div>
   );
 };
+
+const AnnouncementsList = () => {
+  const [announcements, setAnnouncements] = useState<any[]>([]);
+
+  useEffect(() => {
+    const fetchAnnouncements = async () => {
+      const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
+      const { db } = await import("@/lib/firebase");
+      const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(3));
+      const snap = await getDocs(q);
+      setAnnouncements(snap.docs.map(d => d.data()));
+    };
+    fetchAnnouncements();
+  }, []);
+
+  if (announcements.length === 0) return <div className="glass-card p-4 text-muted-foreground text-sm">No announcements</div>;
+
+  return (
+    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {announcements.map((ann, i) => (
+        <motion.div
+          key={i}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: i * 0.1 }}
+          className="glass-card p-4 border-l-4"
+          style={{ borderColor: ann.priority === 'urgent' ? 'hsl(var(--critical))' : 'hsl(var(--primary))' }}
+        >
+          <div className="flex justify-between items-start mb-2">
+            <h4 className="font-bold text-foreground">{ann.title}</h4>
+            {ann.priority === 'urgent' && <span className="text-[10px] bg-critical/20 text-critical px-2 py-0.5 rounded uppercase font-bold">Urgent</span>}
+          </div>
+          <p className="text-sm text-muted-foreground">{ann.content}</p>
+        </motion.div>
+      ))}
+    </div>
+  );
+}
 
 export default Dashboard;

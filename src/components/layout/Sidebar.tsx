@@ -1,146 +1,91 @@
-import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  LayoutDashboard,
-  Users,
-  FileText,
-  Shield,
-  LogOut,
-  ChevronLeft,
-  GraduationCap,
-  Calendar,
+import { motion } from 'framer-motion';
+import { NavLink } from 'react-router-dom';
+import { 
+  LayoutDashboard, 
+  Users, 
+  Calendar, 
+  BookOpen, 
+  LogOut, 
+  UserCircle, 
+  FileText, 
+  ShieldCheck, 
+  Clock, 
   Briefcase,
-  CheckCircle
+  Megaphone // Import the new icon
 } from 'lucide-react';
-import { useNavigate, useLocation } from 'react-router-dom';
 
 interface SidebarProps {
+  user: any;
   onLogout: () => void;
 }
 
-const menuItems = [
-  { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard' },
-  { icon: Shield, label: 'Security Profile', path: '/profile' },
-  { icon: Users, label: 'Class Management', path: '/classes' },
-  { icon: CheckCircle, label: 'Live Attendance', path: '/attendance' },
-  { icon: Calendar, label: 'Timetable Manager', path: '/timetable' },
-  { icon: FileText, label: 'Assignment Hub', path: '/assignments' },
-  { icon: Briefcase, label: 'Career Hub', path: '/career-hub' },
-  { icon: Shield, label: 'Gate Pass Approvals', path: '/gate-pass' },
-];
-
-const Sidebar = ({ onLogout }: SidebarProps) => {
-  const [isCollapsed, setIsCollapsed] = useState(false);
-  const navigate = useNavigate();
-  const location = useLocation();
+const Sidebar = ({ user, onLogout }: SidebarProps) => {
+  const links = [
+    { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+    { to: '/classes', icon: BookOpen, label: 'My Classes' },
+    { to: '/attendance', icon: Users, label: 'Live Attendance' },
+    { to: '/timetable', icon: Calendar, label: 'Timetable' },
+    { to: '/assignments', icon: FileText, label: 'Assignments' },
+    { to: '/announcements', icon: Megaphone, label: 'Announcements' }, // New Link
+    { to: '/gate-pass', icon: ShieldCheck, label: 'Gate Pass' },
+    { to: '/career-hub', icon: Briefcase, label: 'Career Hub' },
+    { to: '/profile', icon: UserCircle, label: 'Profile' },
+  ];
 
   return (
-    <motion.aside
-      initial={{ x: -100, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      transition={{ duration: 0.5 }}
-      className={`fixed left-0 top-0 h-screen glass-card rounded-none border-l-0 border-t-0 border-b-0 z-50 flex flex-col transition-all duration-300 ${isCollapsed ? 'w-20' : 'w-64'
-        }`}
-    >
-      {/* Logo */}
-      <div className="p-6 border-b border-border/50">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-primary/10 border border-primary/20">
-            <GraduationCap className="w-6 h-6 text-primary" />
+    <aside className="hidden lg:flex flex-col w-64 h-screen fixed left-0 top-0 border-r border-white/10 bg-black/40 backdrop-blur-xl z-50">
+      <div className="p-6">
+        <div className="flex items-center gap-3 px-2">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center text-white font-bold text-xl">
+            TP
           </div>
-          <AnimatePresence>
-            {!isCollapsed && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -10 }}
-              >
-                <h1 className="font-display font-bold text-foreground">SmartCampus</h1>
-                <p className="text-xs text-muted-foreground">Teacher Portal</p>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <div>
+            <h1 className="font-display font-bold text-lg leading-tight">Teacher<br/>Page</h1>
+          </div>
         </div>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-2">
-        {menuItems.map((item) => {
-          const isActive = location.pathname === item.path;
-          return (
-            <motion.button
-              key={item.path}
-              onClick={() => navigate(item.path)}
-              whileHover={{ x: 4 }}
-              whileTap={{ scale: 0.98 }}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${isActive
-                ? 'bg-primary/10 border border-primary/30 text-primary'
-                : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
-                }`}
-            >
-              <item.icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
-              <AnimatePresence>
-                {!isCollapsed && (
-                  <motion.span
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="text-sm font-medium whitespace-nowrap"
-                  >
-                    {item.label}
-                  </motion.span>
-                )}
-              </AnimatePresence>
-              {isActive && !isCollapsed && (
-                <motion.div
-                  layoutId="activeIndicator"
-                  className="ml-auto w-1.5 h-1.5 rounded-full bg-primary"
-                />
-              )}
-            </motion.button>
-          );
-        })}
+      <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
+        {links.map((link) => (
+          <NavLink
+            key={link.to}
+            to={link.to}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300 ${
+                isActive
+                  ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/25'
+                  : 'text-muted-foreground hover:bg-white/5 hover:text-foreground'
+              }`
+            }
+          >
+            <link.icon className="w-5 h-5" />
+            {link.label}
+          </NavLink>
+        ))}
       </nav>
 
-      {/* Collapse Toggle */}
-      <motion.button
-        onClick={() => setIsCollapsed(!isCollapsed)}
-        whileHover={{ scale: 1.1 }}
-        whileTap={{ scale: 0.9 }}
-        className="absolute -right-3 top-1/2 transform -translate-y-1/2 p-1.5 rounded-full bg-secondary border border-border text-muted-foreground hover:text-foreground"
-      >
-        <motion.div
-          animate={{ rotate: isCollapsed ? 180 : 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </motion.div>
-      </motion.button>
+      <div className="p-4 mt-auto border-t border-white/10">
+        <div className="bg-white/5 rounded-xl p-4 mb-4">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-500 to-cyan-500 flex items-center justify-center text-white font-bold">
+              {user?.full_name?.charAt(0) || 'T'}
+            </div>
+            <div className="overflow-hidden">
+              <p className="font-bold text-sm truncate">{user?.full_name || 'Teacher'}</p>
+              <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+            </div>
+          </div>
+        </div>
 
-      {/* Logout */}
-      <div className="p-4 border-t border-border/50">
-        <motion.button
+        <button
           onClick={onLogout}
-          whileHover={{ x: 4 }}
-          whileTap={{ scale: 0.98 }}
-          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-critical hover:bg-critical/10 transition-all duration-200"
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-500 hover:bg-red-500/10 transition-colors"
         >
-          <LogOut className="w-5 h-5 flex-shrink-0" />
-          <AnimatePresence>
-            {!isCollapsed && (
-              <motion.span
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="text-sm font-medium"
-              >
-                Logout
-              </motion.span>
-            )}
-          </AnimatePresence>
-        </motion.button>
+          <LogOut className="w-5 h-5" />
+          Sign Out
+        </button>
       </div>
-    </motion.aside>
+    </aside>
   );
 };
 

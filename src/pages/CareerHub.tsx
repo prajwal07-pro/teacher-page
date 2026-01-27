@@ -57,11 +57,11 @@ const CareerHub = ({ onLogout, user }: CareerHubProps) => {
 
     const fetchEvents = async () => {
         try {
-            const response = await fetch('http://172.20.10.2:8000/career/list');
-            if (response.ok) {
-                const data = await response.json();
-                setEvents(data);
-            }
+            const { collection, getDocs } = await import("firebase/firestore");
+            const { db } = await import("@/lib/firebase");
+            const querySnapshot = await getDocs(collection(db, "career_hub"));
+            const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as CareerEvent[];
+            setEvents(data);
         } catch (err) {
             console.error('Fetch error:', err);
         } finally {
@@ -72,22 +72,20 @@ const CareerHub = ({ onLogout, user }: CareerHubProps) => {
     const handleCreatePost = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            const response = await fetch('http://172.20.10.2:8000/career/post', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...newPost,
-                    postedBy: user.full_name || 'Teacher',
-                    links: newPost.links.split(',').map(l => l.trim())
-                })
+            const { collection, addDoc, serverTimestamp } = await import("firebase/firestore");
+            const { db } = await import("@/lib/firebase");
+
+            await addDoc(collection(db, "career_hub"), {
+                ...newPost,
+                postedBy: user.full_name || 'Teacher',
+                links: newPost.links.split(',').map(l => l.trim()),
+                createdAt: serverTimestamp()
             });
 
-            if (response.ok) {
-                toast.success('Post verified and published');
-                setIsModalOpen(false);
-                fetchEvents();
-                setNewPost({ type: 'Hackathon', title: '', content: '', links: '', imageUrl: '' });
-            }
+            toast.success('Post verified and published');
+            setIsModalOpen(false);
+            fetchEvents();
+            setNewPost({ type: 'Hackathon', title: '', content: '', links: '', imageUrl: '' });
         } catch (err) {
             toast.error('Failed to post event');
         }

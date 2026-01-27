@@ -4,6 +4,9 @@ import { Shield, UserPlus, Mail, Lock, Building, ArrowLeft } from 'lucide-react'
 import FaceScanner from '@/components/auth/FaceScanner';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
+import { auth, db } from '@/lib/firebase';
+import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { doc, setDoc } from 'firebase/firestore';
 
 const Register = () => {
     const [isCapturingFace, setIsCapturingFace] = useState(false);
@@ -31,32 +34,39 @@ const Register = () => {
 
     const handleRegister = async (descriptor: number[]) => {
         try {
-            const response = await fetch('http://172.20.10.2:8000/auth/register', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    ...formData,
-                    descriptor
-                }),
+            // 1. Create User in Firebase Auth
+            const userCredential = await createUserWithEmailAndPassword(
+                auth, 
+                formData.email, 
+                formData.password
+            );
+            const user = userCredential.user;
+
+            // 2. Save User Details & Face Descriptor to Firestore
+            await setDoc(doc(db, "users", user.uid), {
+                uid: user.uid,
+                full_name: formData.full_name,
+                email: formData.email,
+                branch: formData.branch,
+                role: formData.role,
+                descriptor: descriptor, // Storing the face descriptor array
+                createdAt: new Date().toISOString()
             });
 
-            if (response.ok) {
-                toast.success('Registration Security Verified');
-                navigate('/');
-            } else {
-                const error = await response.json();
-                const errorMessage = typeof error.detail === 'string'
-                    ? error.detail
-                    : (error.detail?.[0]?.msg || 'Registration failed');
+            toast.success('Registration Security Verified');
+            navigate('/');
 
-                toast.error(errorMessage);
-                setIsCapturingFace(false);
-            }
-        } catch (err) {
+        } catch (err: any) {
             console.error('Registration error:', err);
-            toast.error('Identity server unreachable');
+            let errorMessage = 'Registration failed';
+            
+            if (err.code === 'auth/email-already-in-use') {
+                errorMessage = 'Email already registered';
+            } else if (err.code === 'auth/weak-password') {
+                errorMessage = 'Password should be at least 6 characters';
+            }
+            
+            toast.error(errorMessage);
             setIsCapturingFace(false);
         }
     };

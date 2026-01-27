@@ -3,7 +3,9 @@ import { motion } from 'framer-motion';
 import { Shield, Fingerprint } from 'lucide-react';
 import FaceScanner from '@/components/auth/FaceScanner';
 import { toast } from 'sonner';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { db } from '@/lib/firebase';
+import { collection, getDocs } from 'firebase/firestore';
 
 interface LoginProps {
   onLoginSuccess: (userData: any) => void;
@@ -12,28 +14,47 @@ interface LoginProps {
 const Login = ({ onLoginSuccess }: LoginProps) => {
   const [isVerifying, setIsVerifying] = useState(false);
 
+  // Helper function: Calculate Euclidean Distance
+  const getEuclideanDistance = (descriptor1: number[], descriptor2: number[]) => {
+    if (descriptor1.length !== descriptor2.length) return 1.0;
+    return Math.sqrt(
+      descriptor1
+        .map((val, i) => val - descriptor2[i])
+        .reduce((sum, diff) => sum + diff * diff, 0)
+    );
+  };
+
   const handleFaceScan = async (descriptor: number[]) => {
     setIsVerifying(true);
     try {
-      const response = await fetch('http://172.20.10.2:8000/auth/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ descriptor }),
+      // 1. Fetch all users from Firestore
+      const querySnapshot = await getDocs(collection(db, "users"));
+      let bestMatch = null;
+      let minDistance = 1.0;
+      const THRESHOLD = 0.5; // Adjust this sensitivity as needed (0.4 - 0.6 is typical)
+
+      // 2. Client-side matching logic
+      querySnapshot.forEach((doc) => {
+        const userData = doc.data();
+        if (userData.descriptor && Array.isArray(userData.descriptor)) {
+            const distance = getEuclideanDistance(userData.descriptor, descriptor);
+            if (distance < minDistance) {
+                minDistance = distance;
+                bestMatch = userData;
+            }
+        }
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        toast.success('Access Granted');
-        onLoginSuccess(data);
+      // 3. Verify match
+      if (bestMatch && minDistance < THRESHOLD) {
+        toast.success(`Welcome back, ${bestMatch.full_name}`);
+        onLoginSuccess(bestMatch);
       } else {
-        const error = await response.json();
-        toast.error(error.detail || 'Authentication failed');
+        toast.error('Face not recognized. Access Denied.');
       }
     } catch (err) {
       console.error('Login error:', err);
-      toast.error('Could not connect to security server');
+      toast.error('Could not connect to database');
     } finally {
       setIsVerifying(false);
     }
@@ -79,7 +100,7 @@ const Login = ({ onLoginSuccess }: LoginProps) => {
             Teacher Command Center
           </h1>
           <p className="text-muted-foreground">
-            {isVerifying ? 'Authenticating with security protocol...' : 'Biometric authentication required'}
+            {isVerifying ? 'Verifying biometric signature...' : 'Biometric authentication required'}
           </p>
         </div>
 

@@ -5,6 +5,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AnimatePresence } from 'framer-motion';
+
+// Import Pages
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
@@ -15,6 +17,7 @@ import GatePass from "./pages/GatePass";
 import Attendance from "./pages/Attendance";
 import Timetable from "./pages/Timetable";
 import CareerHub from "./pages/CareerHub";
+import Announcements from "./pages/Announcements"; // Import New Page
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -41,9 +44,15 @@ const App = () => {
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <BrowserRouter
+          future={{
+            v7_startTransition: true,
+            v7_relativeSplatPath: true,
+          }}
+        >
           <AnimatePresence mode="wait">
             <Routes>
+              {/* Public Routes */}
               <Route
                 path="/"
                 element={
@@ -53,70 +62,20 @@ const App = () => {
                 }
               />
               <Route path="/register" element={<Register />} />
-              <Route
-                path="/dashboard"
-                element={
-                  isAuthenticated
-                    ? <Dashboard onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/classes"
-                element={
-                  isAuthenticated
-                    ? <Classes onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/assignments"
-                element={
-                  isAuthenticated
-                    ? <Assignments onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/attendance"
-                element={
-                  isAuthenticated
-                    ? <Attendance onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/timetable"
-                element={
-                  isAuthenticated
-                    ? <Timetable onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/career-hub"
-                element={
-                  isAuthenticated
-                    ? <CareerHub onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/gate-pass"
-                element={
-                  isAuthenticated
-                    ? <GatePass onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="/profile"
-                element={
-                  isAuthenticated
-                    ? <Profile onLogout={handleLogout} user={user} />
-                    : <Navigate to="/" replace />
-                }
-              />
+
+              {/* Protected Routes */}
+              <Route path="/dashboard" element={isAuthenticated ? <Dashboard onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/classes" element={isAuthenticated ? <Classes onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/assignments" element={isAuthenticated ? <Assignments onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/attendance" element={isAuthenticated ? <Attendance onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/timetable" element={isAuthenticated ? <Timetable onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/gate-pass" element={isAuthenticated ? <GatePass onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/career-hub" element={isAuthenticated ? <CareerHub onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              <Route path="/profile" element={isAuthenticated ? <Profile onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              
+              {/* New Announcements Route */}
+              <Route path="/announcements" element={isAuthenticated ? <Announcements onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+
               <Route path="*" element={<NotFound />} />
             </Routes>
           </AnimatePresence>
