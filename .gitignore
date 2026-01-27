@@ -25,4 +25,6 @@ dist-ssr
 
 # Secrets
 backend/serviceAccountKey.json
+backend/serviceAccountKey.json
+*.json
 .env
