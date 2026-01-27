@@ -11,7 +11,8 @@ import {
   ShieldCheck, 
   Clock, 
   Briefcase,
-  Megaphone // Import the new icon
+  Megaphone,
+  AlertTriangle // New Icon
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -26,7 +27,8 @@ const Sidebar = ({ user, onLogout }: SidebarProps) => {
     { to: '/attendance', icon: Users, label: 'Live Attendance' },
     { to: '/timetable', icon: Calendar, label: 'Timetable' },
     { to: '/assignments', icon: FileText, label: 'Assignments' },
-    { to: '/announcements', icon: Megaphone, label: 'Announcements' }, // New Link
+    { to: '/announcements', icon: Megaphone, label: 'Announcements' },
+    { to: '/complaints', icon: AlertTriangle, label: 'Complaints' }, // New Link
     { to: '/gate-pass', icon: ShieldCheck, label: 'Gate Pass' },
     { to: '/career-hub', icon: Briefcase, label: 'Career Hub' },
     { to: '/profile', icon: UserCircle, label: 'Profile' },
@@ -37,10 +39,10 @@ const Sidebar = ({ user, onLogout }: SidebarProps) => {
       <div className="p-6">
         <div className="flex items-center gap-3 px-2">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center text-white font-bold text-xl">
-            TP
+            TC
           </div>
           <div>
-            <h1 className="font-display font-bold text-lg leading-tight">Teacher<br/>Page</h1>
+            <h1 className="font-display font-bold text-lg leading-tight">Teacher<br/>Campus</h1>
           </div>
         </div>
       </div>

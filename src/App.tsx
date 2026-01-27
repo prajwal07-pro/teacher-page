@@ -17,7 +17,8 @@ import GatePass from "./pages/GatePass";
 import Attendance from "./pages/Attendance";
 import Timetable from "./pages/Timetable";
 import CareerHub from "./pages/CareerHub";
-import Announcements from "./pages/Announcements"; // Import New Page
+import Announcements from "./pages/Announcements";
+import Complaints from "./pages/Complaints"; // Import New Page
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -72,9 +73,10 @@ const App = () => {
               <Route path="/gate-pass" element={isAuthenticated ? <GatePass onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
               <Route path="/career-hub" element={isAuthenticated ? <CareerHub onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
               <Route path="/profile" element={isAuthenticated ? <Profile onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              
-              {/* New Announcements Route */}
               <Route path="/announcements" element={isAuthenticated ? <Announcements onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+              
+              {/* New Complaints Route */}
+              <Route path="/complaints" element={isAuthenticated ? <Complaints onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
 
               <Route path="*" element={<NotFound />} />
             </Routes>
