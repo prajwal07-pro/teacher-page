@@ -6,12 +6,12 @@ import { getStorage } from "firebase/storage";
 import { getAuth } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBoBmC_14gvNcD2ba4BOPmYRenzmsNqfAo",
-  authDomain: "techsprint-edu.firebaseapp.com",
-  projectId: "techsprint-edu",
-  storageBucket: "techsprint-edu.firebasestorage.app",
-  messagingSenderId: "66217903472",
-  appId: "1:66217903472:web:e54fe320dd67b7fa16fbb5"
+  apiKey: "AIzaSyB9MHSdDixCSoAKqTImnAdJO63TzRnY2pE",
+  authDomain: "inventra-aba43.firebaseapp.com",
+  projectId: "inventra-aba43",
+  storageBucket: "inventra-aba43.firebasestorage.app",
+  messagingSenderId: "1052982287451",
+  appId: "1:1052982287451:web:e54fe320dd67b7fa16fbb5"
 };
 
 // Initialize Firebase
