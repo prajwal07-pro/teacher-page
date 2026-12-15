@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function role(value) {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && profile().role == value && profile().accountStatus == 'active';
+    }
+    function student() { return role('student'); }
+    function teacher() { return role('teacher'); }
+    function guard() { return role('guard'); }
+    function driver() { return role('driver'); }
+    function admin() { return role('admin'); }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function changedOnly(fields) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields); }
+
+    match /users/{uid} {
+      allow read, write: if admin();
+      allow get: if owner(uid) || teacher() || guard();
+      allow list: if teacher() || guard();
+      allow create: if owner(uid) && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && ((request.resource.data.role == 'student' && request.resource.data.accountStatus == 'active')
+          || (request.resource.data.role in ['teacher', 'guard', 'driver'] && request.resource.data.accountStatus == 'pending_approval'));
+      allow update: if owner(uid) && request.resource.data.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.accountStatus == resource.data.accountStatus
+        && changedOnly(['name', 'full_name', 'department', 'branch', 'semester', 'studentId', 'employeeId', 'profilePhoto', 'hasBiometric', 'updatedAt']);
+      allow delete: if false;
+    }
+    match /students/{uid}/{recordType}/{recordId} {
+      allow read, create: if owner(uid) && student() && recordType in ['focus_sessions', 'quiz_results'];
+      allow update, delete: if false;
+    }
+    match /biometrics/{uid} {
+      allow get: if owner(uid);
+      allow create, update: if owner(uid) && request.resource.data.uid == uid;
+      allow delete: if owner(uid);
+      allow list: if false;
+    }
+    match /timetables/{id} {
+      allow read, write: if admin();
+      allow read: if signedIn();
+      allow create, update, delete: if teacher();
+    }
+    match /class_sessions/{id} {
+      allow read, write: if admin();
+      allow read: if signedIn();
+      allow create: if teacher() && request.resource.data.teacherUid == request.auth.uid;
+      allow update: if teacher() && resource.data.teacherUid == request.auth.uid
+        && request.resource.data.teacherUid == resource.data.teacherUid;
+      allow delete: if false;
+    }
+    match /attendance/{id} {
+      allow read, write: if admin();
+      allow read: if teacher() || (student() && resource.data.studentUid == request.auth.uid);
+      allow create: if teacher() && request.resource.data.teacherUid == request.auth.uid
+        && id == request.resource.data.sessionId + '_' + request.resource.data.studentUid;
+      allow update: if teacher() && resource.data.teacherUid == request.auth.uid
+        && request.resource.data.studentUid == resource.data.studentUid
+        && request.resource.data.sessionId == resource.data.sessionId;
+      allow delete: if false;
+    }
+    match /assignments/{id} {
+      allow read, write: if admin();
+      allow read: if signedIn();
+      allow create: if teacher() && request.resource.data.teacherUid == request.auth.uid;
+      allow update, delete: if teacher() && resource.data.teacherUid == request.auth.uid;
+    }
+    match /submissions/{id} {
+      allow read, write: if admin();
+      allow read: if teacher() || (student() && resource.data.studentUid == request.auth.uid);
+      allow create: if student() && request.resource.data.studentUid == request.auth.uid
+        && id == request.resource.data.assignmentId + '_' + request.auth.uid
+        && request.resource.data.status in ['completed', 'submitted'];
+      allow update: if teacher() && changedOnly(['feedback', 'updatedAt']);
+      allow delete: if false;
+    }
+    match /gate_passes/{id} {
+      allow read, write: if admin();
+      allow read: if teacher() || (student() && resource.data.studentUid == request.auth.uid)
+        || (guard() && resource.data.status in ['APPROVED', 'COMPLETED']);
+      allow create: if student() && request.resource.data.studentUid == request.auth.uid
+        && request.resource.data.status == 'PENDING';
+      allow update: if (teacher() && resource.data.status == 'PENDING'
+        && request.resource.data.status in ['APPROVED', 'REJECTED']
+        && request.resource.data.approvedByUid == request.auth.uid
+        && changedOnly(['status', 'approvedByUid', 'approvedByName', 'approvedAt', 'updatedAt']))
+        || (guard() && resource.data.status == 'APPROVED'
+        && request.resource.data.status == 'COMPLETED'
+        && request.resource.data.guardUid == request.auth.uid
+        && changedOnly(['status', 'guardUid', 'guardName', 'actualExitTime', 'updatedAt']));
+      allow delete: if false;
+    }
+    match /buses/{id} {
+      allow read, write: if admin();
+      allow read: if signedIn();
+      allow update: if driver()
+        && (resource.data.assignedDriverUid == request.auth.uid
+          || ((!('assignedDriverUid' in resource.data) || resource.data.assignedDriverUid == null)
+            && request.resource.data.assignedDriverUid == request.auth.uid))
+        && request.resource.data.assignedDriverUid == request.auth.uid
+        && changedOnly(['assignedDriverUid', 'driverName', 'activeTripId', 'currentLocation', 'speed', 'status', 'lastLocationUpdate']);
+      allow create, delete: if false;
+    }
+    match /career_hub/{id} {
+      allow read, write: if admin();
+      allow read: if signedIn();
+      allow create: if teacher() && request.resource.data.postedByUid == request.auth.uid;
+      allow update: if teacher() && resource.data.postedByUid == request.auth.uid
+        && request.resource.data.postedByUid == resource.data.postedByUid;
+      allow delete: if teacher() && resource.data.postedByUid == request.auth.uid;
+    }
+    match /announcements/{id} {
+      allow read, write: if admin();
+      allow read: if teacher() || (student() && resource.data.targetAudience in ['students', 'All Students', 'Students', 'All', profile().department]);
+      allow create, update, delete: if teacher();
+    }
+    match /complaints/{id} {
+      allow read, write: if admin();
+      allow read: if teacher() || (student() && resource.data.isAnonymous == false && resource.data.studentUid == request.auth.uid);
+      allow create: if student() && request.resource.data.status == 'submitted'
+        && ((request.resource.data.isAnonymous == true && request.resource.data.studentUid == null)
+          || (request.resource.data.isAnonymous == false && request.resource.data.studentUid == request.auth.uid));
+      allow update: if teacher() && changedOnly(['status', 'resolvedByUid', 'resolvedByName', 'resolutionNote', 'updatedAt']);
+      allow delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

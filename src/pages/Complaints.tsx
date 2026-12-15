@@ -3,19 +3,19 @@ import { motion } from 'framer-motion';
 import { AlertTriangle, User, EyeOff, CheckCircle, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, getDocs, doc, updateDoc, onSnapshot } from 'firebase/firestore';
+import { collection, query, orderBy, limit, doc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS } from '@/schema/constants';
 
 interface Complaint {
   id: string;
-  type: 'anonymous' | 'student'; // Determines if we show student details
-  title: string;
+  isAnonymous?: boolean;
+  type?: 'anonymous' | 'student';
+  title?: string;
   description: string;
   category: string;
-  status: 'pending' | 'resolved';
+  status: 'submitted' | 'in-review' | 'pending' | 'resolved';
   createdAt: any;
-  
-  // Fields present only if type === 'student'
   studentName?: string;
   department?: string;
   semester?: string;
@@ -33,12 +33,20 @@ const Complaints = ({ user, onLogout }: ComplaintsProps) => {
 
   // 1. Fetch Complaints
   useEffect(() => {
-    const q = query(collection(db, "complaints"), orderBy("createdAt", "desc"));
+    const q = query(collection(db, "complaints"), orderBy("createdAt", "desc"), limit(100));
     
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const fetched: Complaint[] = [];
-      snapshot.forEach((doc) => {
-        fetched.push({ id: doc.id, ...doc.data() } as Complaint);
+      snapshot.forEach((d) => {
+        const data = d.data();
+        const isAnon = Boolean(data.isAnonymous) || data.type === 'anonymous';
+        fetched.push({
+          id: d.id,
+          ...data,
+          isAnonymous: isAnon,
+          type: isAnon ? 'anonymous' : 'student',
+          studentName: isAnon ? undefined : data.studentName,
+        } as Complaint);
       });
       setComplaints(fetched);
       setLoading(false);
@@ -51,14 +59,18 @@ const Complaints = ({ user, onLogout }: ComplaintsProps) => {
     return () => unsubscribe();
   }, []);
 
-  // 2. Mark as Resolved
   const handleResolve = async (id: string) => {
     try {
-      const docRef = doc(db, "complaints", id);
-      await updateDoc(docRef, { status: 'resolved' });
-      toast.success("Complaint marked as resolved");
+      const docRef = doc(db, COLLECTIONS.COMPLAINTS, id);
+      await updateDoc(docRef, {
+        status: 'resolved',
+        resolvedByUid: user?.uid || '',
+        resolvedByName: user?.full_name || 'Faculty',
+        updatedAt: serverTimestamp(),
+      });
+      toast.success('Complaint marked as resolved');
     } catch (error) {
-      toast.error("Failed to update status");
+      toast.error('Failed to update status');
     }
   };
 

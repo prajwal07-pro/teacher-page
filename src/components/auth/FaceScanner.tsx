@@ -90,15 +90,20 @@ const FaceScanner = ({ onScanComplete }: FaceScannerProps) => {
 
   const handleScan = () => {
     if (!videoRef.current) return;
+    let inFlight = false;
+    let isCancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const interval = setInterval(async () => {
-      if (videoRef.current) {
+      if (inFlight || isCancelled || !videoRef.current) return;
+      inFlight = true;
+      try {
         const detection = await faceapi
           .detectSingleFace(videoRef.current)
           .withFaceLandmarks()
           .withFaceDescriptor();
 
-        if (detection) {
+        if (detection && !isCancelled) {
           setProgress((prev) => {
             const next = Math.min(prev + 20, 100);
             if (next >= 100) {
@@ -106,15 +111,25 @@ const FaceScanner = ({ onScanComplete }: FaceScannerProps) => {
               stopCamera();
               const descriptor = Array.from(detection.descriptor);
               setScanStatus('success');
-              setTimeout(() => onScanComplete(descriptor), 1000);
+              timeoutId = setTimeout(() => {
+                if (!isCancelled) onScanComplete(descriptor);
+              }, 800);
             }
             return next;
           });
         }
+      } catch (err) {
+        console.error('Face detection error:', err);
+      } finally {
+        inFlight = false;
       }
     }, 500);
 
-    return () => clearInterval(interval);
+    return () => {
+      isCancelled = true;
+      clearInterval(interval);
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   };
 
   useEffect(() => {

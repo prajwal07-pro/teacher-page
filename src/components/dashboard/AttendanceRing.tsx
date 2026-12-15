@@ -59,7 +59,7 @@ const AttendanceRing = ({ percentage, label, color, size = 120 }: AttendanceRing
 
             {percentage < 75 && (
                 <span className="text-[10px] bg-critical/10 text-critical px-2 py-0.5 rounded-full font-bold">
-                    LOW PRE حضور
+                    LOW ATTENDANCE
                 </span>
             )}
         </div>

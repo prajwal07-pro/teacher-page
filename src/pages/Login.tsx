@@ -1,68 +1,53 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Shield, Fingerprint } from 'lucide-react';
-import FaceScanner from '@/components/auth/FaceScanner';
+import { Shield, Mail, Lock, KeyRound, Loader2, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { Link } from 'react-router-dom';
-import { db } from '@/lib/firebase';
-import { collection, getDocs } from 'firebase/firestore';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/contexts/AuthContext';
+import { firebaseConfigError } from '@/lib/firebase';
 
-interface LoginProps {
-  onLoginSuccess: (userData: any) => void;
-}
+const Login = () => {
+  const { login, resetPassword, authError } = useAuth();
+  const navigate = useNavigate();
 
-const Login = ({ onLoginSuccess }: LoginProps) => {
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
 
-  // Helper function: Calculate Euclidean Distance
-  const getEuclideanDistance = (descriptor1: number[], descriptor2: number[]) => {
-    if (descriptor1.length !== descriptor2.length) return 1.0;
-    return Math.sqrt(
-      descriptor1
-        .map((val, i) => val - descriptor2[i])
-        .reduce((sum, diff) => sum + diff * diff, 0)
-    );
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    const result = await login(email, password);
+    setIsSubmitting(false);
+
+    if (result.success) {
+      toast.success('Welcome to Teacher Command Center');
+      navigate('/dashboard');
+    } else {
+      toast.error(result.error || 'Invalid credentials');
+    }
   };
 
-  const handleFaceScan = async (descriptor: number[]) => {
-    setIsVerifying(true);
-    try {
-      // 1. Fetch all users from Firestore
-      const querySnapshot = await getDocs(collection(db, "users"));
-      let bestMatch = null;
-      let minDistance = 1.0;
-      const THRESHOLD = 0.5; // Adjust this sensitivity as needed (0.4 - 0.6 is typical)
-
-      // 2. Client-side matching logic
-      querySnapshot.forEach((doc) => {
-        const userData = doc.data();
-        if (userData.descriptor && Array.isArray(userData.descriptor)) {
-            const distance = getEuclideanDistance(userData.descriptor, descriptor);
-            if (distance < minDistance) {
-                minDistance = distance;
-                bestMatch = userData;
-            }
-        }
-      });
-
-      // 3. Verify match
-      if (bestMatch && minDistance < THRESHOLD) {
-        toast.success(`Welcome back, ${bestMatch.full_name}`);
-        onLoginSuccess(bestMatch);
-      } else {
-        toast.error('Face not recognized. Access Denied.');
-      }
-    } catch (err) {
-      console.error('Login error:', err);
-      toast.error('Could not connect to database');
-    } finally {
-      setIsVerifying(false);
+  const handleReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      toast.error('Enter your faculty email address');
+      return;
+    }
+    setIsSubmitting(true);
+    const res = await resetPassword(email);
+    setIsSubmitting(false);
+    if (res.success) {
+      toast.success('Password reset email sent');
+      setResetMode(false);
+    } else {
+      toast.error(res.error || 'Could not send reset email');
     }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Background Effects */}
       <div className="absolute inset-0 overflow-hidden">
         <motion.div
           initial={{ opacity: 0 }}
@@ -78,14 +63,12 @@ const Login = ({ onLoginSuccess }: LoginProps) => {
         />
       </div>
 
-      {/* Login Card */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
         className="relative glass-card p-8 md:p-12 max-w-lg w-full"
       >
-        {/* Header */}
         <div className="text-center mb-8">
           <motion.div
             initial={{ scale: 0 }}
@@ -100,38 +83,109 @@ const Login = ({ onLoginSuccess }: LoginProps) => {
             Teacher Command Center
           </h1>
           <p className="text-muted-foreground">
-            {isVerifying ? 'Verifying biometric signature...' : 'Biometric authentication required'}
+            {resetMode ? 'Reset your faculty password' : 'Sign in with your faculty credentials'}
           </p>
         </div>
 
-        {/* Face Scanner */}
-        {!isVerifying && <FaceScanner onScanComplete={handleFaceScan} />}
-
-        {isVerifying && (
-          <div className="flex flex-col items-center justify-center py-12">
-            <div className="relative w-24 h-24">
-              <div className="absolute inset-0 border-4 border-primary/20 rounded-full" />
-              <div className="absolute inset-0 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-            </div>
+        {(firebaseConfigError || authError) && (
+          <div className="mb-6 p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-sm flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{firebaseConfigError || authError}</span>
           </div>
         )}
 
-        {/* Footer */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1 }}
-          className="mt-8 pt-6 border-t border-border/50 text-center space-y-4"
-        >
-          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Fingerprint className="w-4 h-4" />
-            <span>Secured by SmartCampus Biometrics</span>
-          </div>
+        {resetMode ? (
+          <form onSubmit={handleReset} className="space-y-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-muted-foreground">Faculty Email</label>
+              <div className="relative">
+                <Mail className="absolute left-3 top-3 w-5 h-5 text-muted-foreground" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  placeholder="faculty@college.edu"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors"
+            >
+              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              Send Reset Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setResetMode(false)}
+              className="w-full py-2 text-sm text-muted-foreground hover:text-foreground"
+            >
+              Back to Sign In
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-muted-foreground">Faculty Email</label>
+              <div className="relative">
+                <Mail className="absolute left-3 top-3 w-5 h-5 text-muted-foreground" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  placeholder="faculty@college.edu"
+                />
+              </div>
+            </div>
 
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-muted-foreground">Password</label>
+                <button
+                  type="button"
+                  onClick={() => setResetMode(true)}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div className="relative">
+                <Lock className="absolute left-3 top-3 w-5 h-5 text-muted-foreground" />
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  placeholder="••••••••"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting || !!firebaseConfigError}
+              className="w-full py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 hover:bg-primary/90 transition-colors"
+            >
+              {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+              {isSubmitting ? 'Signing in...' : 'Sign In'}
+            </button>
+          </form>
+        )}
+
+        <div className="mt-8 pt-6 border-t border-border/50 text-center">
           <p className="text-sm text-muted-foreground">
-            New personnel? <Link to="/register" className="text-primary hover:underline font-medium">Enroll Biometrics</Link>
+            New faculty member?{' '}
+            <Link to="/register" className="text-primary hover:underline font-medium">
+              Register Account
+            </Link>
           </p>
-        </motion.div>
+        </div>
       </motion.div>
     </div>
   );

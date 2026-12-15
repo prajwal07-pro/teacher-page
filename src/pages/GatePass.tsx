@@ -3,8 +3,10 @@ import { motion } from 'framer-motion';
 import { Shield, Clock, CheckCircle, XCircle, User, CalendarDays } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, getDocs, doc, updateDoc, getDoc } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS } from '@/schema/constants';
+import { getDepartmentLabel, normalizeSemester, toSafeDate } from '@/schema/normalize';
 
 // 1. Define Interface matching YOUR Firestore structure
 interface GatePassRequest {
@@ -34,96 +36,94 @@ const GatePass = ({ user, onLogout }: GatePassProps) => {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // 'all', 'PENDING', 'APPROVED', 'REJECTED'
 
-  // Helper: Format Firestore Timestamp to readable string
   const formatTime = (timestamp: any) => {
-    if (!timestamp) return "N/A";
-    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+    const date = toSafeDate(timestamp);
+    if (!date) return 'N/A';
     return date.toLocaleString('en-IN', {
-        day: '2-digit', month: 'short', 
-        hour: '2-digit', minute: '2-digit', hour12: true 
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
     });
   };
 
-  // 2. Fetch Requests & Join with User Data
   useEffect(() => {
-    fetchRequests();
+    const q = query(collection(db, COLLECTIONS.GATE_PASSES), orderBy('createdAt', 'desc'), limit(100));
+    const unsubscribe = onSnapshot(
+      q,
+      async (querySnapshot) => {
+        try {
+          const fullDataPromises = querySnapshot.docs.map(async (passDoc) => {
+            const passData = passDoc.data();
+            const studentUid = passData.studentUid || passData.userId;
+
+            let studentName = passData.studentName || 'Unknown Student';
+            let department = passData.department ? getDepartmentLabel(passData.department) : 'N/A';
+            let semester = passData.semester ? `Sem ${normalizeSemester(passData.semester)}` : 'N/A';
+
+            if (studentUid && (!passData.studentName || !passData.department)) {
+              try {
+                const userDoc = await getDoc(doc(db, COLLECTIONS.USERS, studentUid));
+                if (userDoc.exists()) {
+                  const u = userDoc.data();
+                  studentName = u.name || u.full_name || studentName;
+                  department = getDepartmentLabel(u.department || u.branch);
+                  semester = `Sem ${normalizeSemester(u.semester)}`;
+                }
+              } catch (err) {
+                console.error('Error fetching user details for pass:', passDoc.id, err);
+              }
+            }
+
+            return {
+              id: passDoc.id,
+              userId: studentUid,
+              reason: passData.reason,
+              status: passData.status,
+              outTime: formatTime(passData.outTime),
+              expectedReturn: formatTime(passData.expectedReturn),
+              createdAt: passData.createdAt,
+              studentName,
+              department,
+              semester,
+            } as GatePassRequest;
+          });
+
+          const resolvedData = await Promise.all(fullDataPromises);
+          setRequests(resolvedData);
+        } catch (error) {
+          console.error('Error fetching gate passes:', error);
+          toast.error('Failed to load gate pass requests');
+        } finally {
+          setLoading(false);
+        }
+      },
+      (error) => {
+        console.error('Gate pass listener error:', error);
+        setLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
   }, []);
 
-  const fetchRequests = async () => {
-    try {
-      // Get all Gate Passes
-      const q = query(collection(db, "gate_passes"), orderBy("createdAt", "desc"));
-      const querySnapshot = await getDocs(q);
-      
-      const fullDataPromises = querySnapshot.docs.map(async (passDoc) => {
-        const passData = passDoc.data();
-        
-        // Fetch the Student Details using 'userId'
-        let studentName = "Unknown Student";
-        let department = "N/A";
-        let semester = "N/A";
-
-        if (passData.userId) {
-            try {
-                const userDocRef = doc(db, "users", passData.userId);
-                const userDoc = await getDoc(userDocRef);
-                if (userDoc.exists()) {
-                    const userData = userDoc.data();
-                    studentName = userData.full_name || userData.name || "Unknown";
-                    department = userData.department || userData.branch || "General";
-                    semester = userData.semester || "N/A";
-                }
-            } catch (err) {
-                console.log("Error fetching user details for pass:", passDoc.id);
-            }
-        }
-
-        return {
-          id: passDoc.id,
-          userId: passData.userId,
-          reason: passData.reason,
-          status: passData.status, 
-          outTime: formatTime(passData.outTime),
-          expectedReturn: formatTime(passData.expectedReturn),
-          createdAt: passData.createdAt,
-          studentName,
-          department,
-          semester
-        } as GatePassRequest;
-      });
-
-      const resolvedData = await Promise.all(fullDataPromises);
-      setRequests(resolvedData);
-
-    } catch (error) {
-      console.error("Error fetching gate passes:", error);
-      toast.error("Failed to load gate pass requests");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 3. Update Status (Strictly updates the existing document)
   const handleStatusUpdate = async (id: string, newStatus: 'APPROVED' | 'REJECTED') => {
     try {
-      // Reference the specific document in the 'gate_passes' collection
-      const passRef = doc(db, "gate_passes", id);
-      
-      // Update ONLY the status field in that document
+      const passRef = doc(db, COLLECTIONS.GATE_PASSES, id);
+
       await updateDoc(passRef, {
         status: newStatus,
-        actionBy: user?.full_name || "Admin" 
+        approvedByUid: user?.uid || '',
+        approvedByName: user?.full_name || 'Faculty',
+        approvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
-
-      // Update local state immediately so you see the change without refreshing
-      setRequests(prev => prev.map(req => 
-        req.id === id ? { ...req, status: newStatus } : req
-      ));
 
       toast.success(`Request marked as ${newStatus}`);
     } catch (error) {
-      console.error("Error updating status:", error);
-      toast.error("Failed to update status");
+      console.error('Error updating status:', error);
+      toast.error('Failed to update status');
     }
   };
 
@@ -146,7 +146,7 @@ const GatePass = ({ user, onLogout }: GatePassProps) => {
           </div>
 
           <div className="flex gap-2 bg-white/5 p-1 rounded-lg border border-white/10">
-            {['all', 'PENDING', 'APPROVED', 'REJECTED'].map((f) => (
+            {['all', 'PENDING', 'APPROVED', 'REJECTED', 'COMPLETED'].map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}

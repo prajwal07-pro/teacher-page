@@ -3,23 +3,27 @@ import { motion } from 'framer-motion';
 import { Clock, MapPin, Power, Calendar, BookOpen, User, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, where, onSnapshot, doc, updateDoc, getDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS } from '@/schema/constants';
+import { getDayName, getLocalDateString, normalizeDepartment, normalizeSemester } from '@/schema/normalize';
 
 interface ClassesProps {
   user: any;
   onLogout: () => void;
 }
 
-// Extended Interface to include location info needed for updates
 interface TeacherClass {
-  docId: string;       // The Firestore Document ID (e.g. "Computer Science_Sem 6_Monday")
-  slotIndex: number;   // The index in the 'slots' array
+  docId: string;
+  slotId: string;
+  slotIndex: number;
   department: string;
   semester: string;
   subject: string;
+  room: string;
   time: string;
-  isActive: boolean;   // Status of the class
+  endTime: string;
+  isActive: boolean;
 }
 
 const Classes = ({ user, onLogout }: ClassesProps) => {
@@ -27,77 +31,112 @@ const Classes = ({ user, onLogout }: ClassesProps) => {
   const [loading, setLoading] = useState(true);
   
   // Get current day name (e.g., "Monday")
-  const currentDay = new Date().toLocaleDateString('en-US', { weekday: 'long' });
+  const currentDay = getDayName();
 
   useEffect(() => {
-    if (!user?.full_name) return;
+    if (!user?.uid && !user?.full_name) return;
+    const todayDate = getLocalDateString();
 
-    // Query ALL timetables for the CURRENT DAY
-    const q = query(collection(db, "timetables"), where("day", "==", currentDay));
+    const qTimetables = query(collection(db, COLLECTIONS.TIMETABLES), where('day', '==', currentDay));
+    const qSessions = query(collection(db, COLLECTIONS.CLASS_SESSIONS), where('date', '==', todayDate));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    let timetableDocs: Array<{ id: string; data: any }> = [];
+    const sessionMap = new Map<string, string>();
+
+    const rebuild = () => {
       const foundClasses: TeacherClass[] = [];
-
-      snapshot.forEach((doc) => {
-        const data = doc.data();
+      timetableDocs.forEach(({ id, data }) => {
         const slots = data.slots || [];
-
-        // Search inside the 'slots' array for this teacher
         slots.forEach((slot: any, index: number) => {
-            // Check if teacher name matches (Case insensitive safely)
-            const teacherName = slot.teacherName || "";
-            if (teacherName.toLowerCase() === user.full_name.toLowerCase()) {
-                foundClasses.push({
-                    docId: doc.id,
-                    slotIndex: index,
-                    department: data.department,
-                    semester: data.semester,
-                    subject: slot.subject,
-                    time: slot.time,
-                    // Default to true if field doesn't exist yet
-                    isActive: slot.isActive !== undefined ? slot.isActive : true 
-                });
-            }
+          const matchesUid = slot.teacherUid && user?.uid && slot.teacherUid === user.uid;
+          const matchesName =
+            slot.teacherName &&
+            user?.full_name &&
+            slot.teacherName.toLowerCase() === user.full_name.toLowerCase();
+
+          if (matchesUid || matchesName) {
+            const slotId = slot.slotId || `${id}_${index}`;
+            const sessionStatus = sessionMap.get(slotId);
+            const isActive = sessionStatus ? sessionStatus !== 'OFF' : slot.isActive !== false;
+            foundClasses.push({
+              docId: id,
+              slotId,
+              slotIndex: index,
+              department: normalizeDepartment(data.department),
+              semester: normalizeSemester(data.semester),
+              subject: slot.subject,
+              room: slot.room || 'Classroom',
+              time: slot.startTime || slot.time || '09:00',
+              endTime: slot.endTime || '',
+              isActive,
+            });
+          }
         });
       });
 
-      // Sort by time (simple string sort for "09:00", "10:00")
       foundClasses.sort((a, b) => a.time.localeCompare(b.time));
-      
       setTodaysClasses(foundClasses);
       setLoading(false);
-    }, (error) => {
-      console.error("Error fetching classes:", error);
-      toast.error("Failed to load your schedule");
-      setLoading(false);
+    };
+
+    const unsubTimetables = onSnapshot(
+      qTimetables,
+      (snapshot) => {
+        timetableDocs = snapshot.docs.map((d) => ({ id: d.id, data: d.data() }));
+        rebuild();
+      },
+      (error) => {
+        console.error('Error fetching classes:', error);
+        toast.error('Failed to load your schedule');
+        setLoading(false);
+      }
+    );
+
+    const unsubSessions = onSnapshot(qSessions, (snapshot) => {
+      sessionMap.clear();
+      snapshot.forEach((d) => {
+        const data = d.data();
+        if (data.slotId) sessionMap.set(data.slotId, data.status);
+      });
+      rebuild();
     });
 
-    return () => unsubscribe();
-  }, [user, currentDay]);
+    return () => {
+      unsubTimetables();
+      unsubSessions();
+    };
+  }, [user?.uid, user?.full_name, currentDay]);
 
   const toggleClassStatus = async (cls: TeacherClass) => {
     try {
-      const docRef = doc(db, "timetables", cls.docId);
-      const docSnap = await getDoc(docRef);
+      const todayDate = getLocalDateString();
+      const sessionId = `${todayDate}_${cls.slotId}`;
+      const newIsActive = !cls.isActive;
 
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const updatedSlots = [...data.slots];
-        
-        // Toggle the specific slot's status
-        updatedSlots[cls.slotIndex] = {
-            ...updatedSlots[cls.slotIndex],
-            isActive: !cls.isActive
-        };
+      await setDoc(
+        doc(db, COLLECTIONS.CLASS_SESSIONS, sessionId),
+        {
+          sessionId,
+          date: todayDate,
+          slotId: cls.slotId,
+          department: cls.department,
+          semester: cls.semester,
+          subject: cls.subject,
+          teacherUid: user?.uid || '',
+          teacherName: user?.full_name || 'Faculty',
+          room: cls.room,
+          startTime: cls.time,
+          endTime: cls.endTime || cls.time,
+          status: newIsActive ? 'ON' : 'OFF',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        await updateDoc(docRef, { slots: updatedSlots });
-        
-        const statusMsg = !cls.isActive ? "Active" : "Cancelled";
-        toast.success(`Class marked as ${statusMsg}`);
-      }
+      toast.success(`Class marked as ${newIsActive ? 'Active' : 'Cancelled'} for today`);
     } catch (error) {
-      console.error("Error updating status:", error);
-      toast.error("Failed to update class status");
+      console.error('Error updating status:', error);
+      toast.error('Failed to update class status');
     }
   };
 

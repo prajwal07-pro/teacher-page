@@ -3,8 +3,10 @@ import { motion } from 'framer-motion';
 import { Calendar, Edit2, Check, X, Clock, Plus, Trash2, BookOpen, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { doc, getDoc, setDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, getDoc, setDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS, DEPARTMENTS, SEMESTERS } from '@/schema/constants';
+import { getTimetableDocId, normalizeDepartment, normalizeSemester } from '@/schema/normalize';
 
 interface TimetableProps {
     onLogout: () => void;
@@ -12,8 +14,13 @@ interface TimetableProps {
 }
 
 interface Slot {
+    slotId?: string;
     time: string;
+    startTime?: string;
+    endTime?: string;
+    room?: string;
     subject: string;
+    teacherUid?: string;
     teacherName: string;
 }
 
@@ -22,27 +29,31 @@ interface Teacher {
     full_name: string;
 }
 
-// Predefined Subjects per Department
+// Predefined Subjects per Department Code
 const DEPARTMENT_SUBJECTS: Record<string, string[]> = {
-    "Computer Science": [
-        "Data Structures", "Algorithms", "Database Management", "Operating Systems", 
-        "Computer Networks", "Artificial Intelligence", "Web Development", "Software Engineering", 
+    CS: [
+        "Data Structures", "Algorithms", "Database Management", "Operating Systems",
+        "Computer Networks", "Artificial Intelligence", "Web Development", "Software Engineering",
         "Machine Learning", "Compiler Design"
     ],
-    "Mechanical Engineering": [
-        "Thermodynamics", "Fluid Mechanics", "Heat Transfer", "Solid Mechanics", 
+    AI: [
+        "Machine Learning", "Deep Learning", "Natural Language Processing", "Computer Vision",
+        "Probability & Statistics", "Data Mining", "Neural Networks"
+    ],
+    EC: [
+        "Signals & Systems", "Analog Electronics", "Digital Electronics", "VLSI Design",
+        "Communication Systems", "Microprocessors", "Embedded Systems"
+    ],
+    EE: [
+        "Circuit Theory", "Power Systems", "Control Systems", "Electrical Machines",
+        "Power Electronics", "Electromagnetics"
+    ],
+    ME: [
+        "Thermodynamics", "Fluid Mechanics", "Heat Transfer", "Solid Mechanics",
         "Machine Design", "Manufacturing Processes", "Kinematics", "Robotics"
     ],
-    "Electrical Engineering": [
-        "Circuit Theory", "Signals & Systems", "Power Systems", "Control Systems", 
-        "Analog Electronics", "Digital Electronics", "Microprocessors", "Electromagnetics"
-    ],
-    "Information Technology": [
-        "Java Programming", "Cloud Computing", "Network Security", "Data Mining", 
-        "Mobile Computing", "Internet of Things", "Big Data Analytics"
-    ],
-    "Civil Engineering": [
-        "Structural Analysis", "Fluid Mechanics", "Surveying", "Geotechnical Eng", 
+    CE: [
+        "Structural Analysis", "Fluid Mechanics", "Surveying", "Geotechnical Eng",
         "Transportation Eng", "Concrete Technology", "Environmental Eng"
     ]
 };
@@ -50,8 +61,8 @@ const DEPARTMENT_SUBJECTS: Record<string, string[]> = {
 const Timetable = ({ onLogout, user }: TimetableProps) => {
     // State for Filters
     const [activeDay, setActiveDay] = useState('Monday');
-    const [selectedDept, setSelectedDept] = useState('Computer Science');
-    const [selectedSem, setSelectedSem] = useState('Sem 6');
+    const [selectedDept, setSelectedDept] = useState(normalizeDepartment(user?.department || 'CS'));
+    const [selectedSem, setSelectedSem] = useState('6');
 
     // State for Data
     const [schedule, setSchedule] = useState<Slot[]>([]);
@@ -71,9 +82,9 @@ const Timetable = ({ onLogout, user }: TimetableProps) => {
                 const q = query(collection(db, "users"), where("role", "==", "teacher"));
                 const snapshot = await getDocs(q);
                 const teacherList: Teacher[] = [];
-                snapshot.forEach(doc => {
-                    const data = doc.data();
-                    teacherList.push({ uid: doc.id, full_name: data.full_name || "Unknown" });
+                snapshot.forEach(d => {
+                    const data = d.data();
+                    teacherList.push({ uid: d.id, full_name: data.name || data.full_name || "Unknown" });
                 });
                 setTeachers(teacherList);
             } catch (err) {
@@ -88,9 +99,8 @@ const Timetable = ({ onLogout, user }: TimetableProps) => {
         const fetchTimetable = async () => {
             setLoading(true);
             try {
-                // Unique Doc ID: e.g., "Computer Science_Sem 6_Monday"
-                const docId = `${selectedDept}_${selectedSem}_${activeDay}`;
-                const docRef = doc(db, "timetables", docId);
+                const docId = getTimetableDocId(selectedDept, selectedSem, activeDay);
+                const docRef = doc(db, COLLECTIONS.TIMETABLES, docId);
                 const docSnap = await getDoc(docRef);
 
                 if (docSnap.exists()) {
@@ -113,21 +123,55 @@ const Timetable = ({ onLogout, user }: TimetableProps) => {
 
     // 3. Save Changes to Firestore
     const saveChanges = async () => {
+        // Validate duplicate time slots
+        const seenTimes = new Set<string>();
+        for (const slot of editSlots) {
+            const t = (slot.startTime || slot.time || '').trim();
+            if (!t) {
+                toast.error('Every slot must have a start time');
+                return;
+            }
+            if (seenTimes.has(t)) {
+                toast.error(`Scheduling conflict: duplicate time slot at ${t}`);
+                return;
+            }
+            seenTimes.add(t);
+        }
+
         try {
-            const docId = `${selectedDept}_${selectedSem}_${activeDay}`;
-            const docRef = doc(db, "timetables", docId);
-            
+            const dept = normalizeDepartment(selectedDept);
+            const sem = normalizeSemester(selectedSem);
+            const docId = getTimetableDocId(dept, sem, activeDay);
+            const docRef = doc(db, COLLECTIONS.TIMETABLES, docId);
+
+            const normalizedSlots = editSlots.map((slot, idx) => {
+                const start = slot.startTime || slot.time || '09:00';
+                const [h, m] = start.split(':').map(Number);
+                const end = slot.endTime || `${String((h || 9) + 1).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+                const matchedTeacher = teachers.find((t) => t.full_name === slot.teacherName);
+                return {
+                    slotId: slot.slotId || `${docId}_slot_${idx}_${Date.now()}`,
+                    subject: slot.subject,
+                    teacherUid: slot.teacherUid || matchedTeacher?.uid || '',
+                    teacherName: slot.teacherName,
+                    room: slot.room || 'Classroom',
+                    time: start,
+                    startTime: start,
+                    endTime: end,
+                };
+            });
+
             await setDoc(docRef, {
-                department: selectedDept,
-                semester: selectedSem,
+                department: dept,
+                semester: sem,
                 day: activeDay,
-                slots: editSlots,
-                updatedBy: user.full_name,
-                updatedAt: new Date().toISOString()
+                slots: normalizedSlots,
+                updatedBy: user?.uid || user?.full_name || 'Faculty',
+                updatedAt: serverTimestamp(),
             });
 
             toast.success(`${activeDay} schedule updated`);
-            setSchedule(editSlots);
+            setSchedule(normalizedSlots);
             setIsEditing(false);
         } catch (err) {
             console.error(err);
@@ -181,8 +225,10 @@ const Timetable = ({ onLogout, user }: TimetableProps) => {
                                 value={selectedDept}
                                 onChange={(e) => setSelectedDept(e.target.value)}
                             >
-                                {Object.keys(DEPARTMENT_SUBJECTS).map(dept => (
-                                    <option key={dept} className="bg-slate-900" value={dept}>{dept}</option>
+                                {DEPARTMENTS.map(dept => (
+                                    <option key={dept.code} className="bg-slate-900" value={dept.code}>
+                                        {dept.label} ({dept.code})
+                                    </option>
                                 ))}
                             </select>
                         </div>
@@ -194,8 +240,8 @@ const Timetable = ({ onLogout, user }: TimetableProps) => {
                                 value={selectedSem}
                                 onChange={(e) => setSelectedSem(e.target.value)}
                             >
-                                {[1, 2, 3, 4, 5, 6, 7, 8].map(sem => (
-                                    <option key={sem} className="bg-slate-900" value={`Sem ${sem}`}>Semester {sem}</option>
+                                {SEMESTERS.map(sem => (
+                                    <option key={sem} className="bg-slate-900" value={sem}>Semester {sem}</option>
                                 ))}
                             </select>
                         </div>

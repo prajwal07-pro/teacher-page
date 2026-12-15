@@ -26,61 +26,22 @@ const StatusToggle = ({ initialStatus = false, onToggle, label = "Class Status",
     setIsUpdating(true);
 
     try {
-      const { collection, getDocs, query, where, updateDoc, addDoc, serverTimestamp } = await import("firebase/firestore");
-      const { ref, set } = await import("firebase/database");
-      const { db, rtdb } = await import("@/lib/firebase");
+      const { doc, setDoc, serverTimestamp } = await import("firebase/firestore");
+      const { db } = await import("@/lib/firebase");
+      const todayDate = new Date().toISOString().slice(0, 10);
+      const sessionId = `${todayDate}_${teacherId}`;
 
-      const updateData = {
-        teacher: teacherName || "Unknown",
-        // Schema: teacher, subject, room, dayOfWeek, status, timeSlot
-        subject: subject,
+      await setDoc(doc(db, "class_sessions", sessionId), {
+        sessionId,
+        date: todayDate,
+        slotId: teacherId,
+        teacherUid: teacherId,
+        teacherName: teacherName || "Faculty",
+        subject,
         status: newStatus ? "ON" : "OFF",
-        // Using placeholder for room/dayOfweek/timeSlot as they are not in props currently, 
-        // or we can try to fetch existing doc to preserve them if partially updating.
-        // For new docs, we'll set defaults.
-        // Ideally we query existing doc by teacherId? Schema doesn't strictly say teacherId is a field, but `teacher`.
-        // We might need to rely on the query we do below.
-        lastUpdated: serverTimestamp()
-      };
-
-      // 1. Update Firestore 'classes'
-      // Query by teacher (assuming teacher name is unique enough or we should filter by a hidden teacherId field if added to schema)
-      // The schema image showed `teacher: "Prof. Johnson"`. 
-      // We will look for a doc where `teacher` == current user name OR `subject` matches. 
-      // Let's stick to the previous `teacherId` filter for safety if we can add it, 
-      // BUT users schema image didn't show `teacherId` in `classes`. 
-      // It showed `teacher`. 
-      // However, to be safe, I'll keep filtering by `teacherId` if I can, OR just `teacher` name.
-      // Wait, `StatusToggle` props has `teacherId`. 
-      // Let's assume we can also store `teacherId` for our reference, or we match by `teacher` name.
-      // Let's match by `teacherId` field if present, or create it.
-
-      const q = query(collection(db, "classes"), where("teacherId", "==", teacherId));
-      const querySnapshot = await getDocs(q);
-
-      if (!querySnapshot.empty) {
-        // preserve existing fields like room, dayOfWeek
-        await updateDoc(querySnapshot.docs[0].ref, {
-          ...updateData,
-          isOn: newStatus // Keep isOn for UI logic matching if needed, or rely on status="ON"
-        });
-      } else {
-        await addDoc(collection(db, "classes"), {
-          ...updateData,
-          teacherId: teacherId, // Store for query reference
-          room: "Lab 101", // Default
-          dayOfWeek: new Date().toLocaleDateString('en-US', { weekday: 'long' }),
-          timeSlot: "10:00 - 11:00" // Default
-        });
-      }
-
-      // 2. Update Realtime Database
-      await set(ref(rtdb, `active_classes/${teacherId}`), {
-        isOn: newStatus,
-        status: updateData.status,
         message: statusMessage,
-        subject: subject
-      });
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
 
       setIsOn(newStatus);
       onToggle?.(newStatus);

@@ -1,10 +1,10 @@
-import { useState } from 'react';
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner, toast } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AnimatePresence } from 'framer-motion';
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 
 // Import Pages
 import Login from "./pages/Login";
@@ -18,31 +18,59 @@ import Attendance from "./pages/Attendance";
 import Timetable from "./pages/Timetable";
 import CareerHub from "./pages/CareerHub";
 import Announcements from "./pages/Announcements";
-import Complaints from "./pages/Complaints"; // Import New Page
+import Complaints from "./pages/Complaints";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
 
-const App = () => {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [user, setUser] = useState<any>(null);
+const AppRoutes = () => {
+  const { isAuthenticated, user, loading, logout } = useAuth();
 
-  const handleLogin = (userData: any) => {
-    setUser(userData);
-    setIsAuthenticated(true);
+  const handleLogout = async () => {
+    await logout();
+    toast.info('Session Terminated');
   };
 
-  const handleLogout = () => {
-    localStorage.clear();
-    sessionStorage.clear();
-    setUser(null);
-    setIsAuthenticated(false);
-    toast.info('Security Session Terminated');
-  };
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-muted-foreground">
+        Verifying session...
+      </div>
+    );
+  }
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
+    <AnimatePresence mode="wait">
+      <Routes>
+        {/* Public Routes */}
+        <Route
+          path="/"
+          element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Login />}
+        />
+        <Route path="/register" element={<Register />} />
+
+        {/* Protected Routes */}
+        <Route path="/dashboard" element={isAuthenticated ? <Dashboard onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/classes" element={isAuthenticated ? <Classes onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/assignments" element={isAuthenticated ? <Assignments onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/attendance" element={isAuthenticated ? <Attendance onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/timetable" element={isAuthenticated ? <Timetable onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/gate-pass" element={isAuthenticated ? <GatePass onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/career-hub" element={isAuthenticated ? <CareerHub onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/profile" element={isAuthenticated ? <Profile onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/announcements" element={isAuthenticated ? <Announcements onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+        <Route path="/complaints" element={isAuthenticated ? <Complaints onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
+
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </AnimatePresence>
+  );
+};
+
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <AuthProvider>
         <Toaster />
         <Sonner />
         <BrowserRouter
@@ -51,40 +79,11 @@ const App = () => {
             v7_relativeSplatPath: true,
           }}
         >
-          <AnimatePresence mode="wait">
-            <Routes>
-              {/* Public Routes */}
-              <Route
-                path="/"
-                element={
-                  isAuthenticated
-                    ? <Navigate to="/dashboard" replace />
-                    : <Login onLoginSuccess={handleLogin} />
-                }
-              />
-              <Route path="/register" element={<Register />} />
-
-              {/* Protected Routes */}
-              <Route path="/dashboard" element={isAuthenticated ? <Dashboard onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/classes" element={isAuthenticated ? <Classes onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/assignments" element={isAuthenticated ? <Assignments onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/attendance" element={isAuthenticated ? <Attendance onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/timetable" element={isAuthenticated ? <Timetable onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/gate-pass" element={isAuthenticated ? <GatePass onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/career-hub" element={isAuthenticated ? <CareerHub onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/profile" element={isAuthenticated ? <Profile onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              <Route path="/announcements" element={isAuthenticated ? <Announcements onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-              
-              {/* New Complaints Route */}
-              <Route path="/complaints" element={isAuthenticated ? <Complaints onLogout={handleLogout} user={user} /> : <Navigate to="/" replace />} />
-
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </AnimatePresence>
+          <AppRoutes />
         </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
-  );
-};
+      </AuthProvider>
+    </TooltipProvider>
+  </QueryClientProvider>
+);
 
 export default App;

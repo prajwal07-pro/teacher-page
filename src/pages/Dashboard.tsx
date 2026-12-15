@@ -1,62 +1,93 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Users, Clock, FileCheck, TrendingUp, ShieldCheck, Calendar, Briefcase, CheckCircle } from 'lucide-react';
+import { Users, Clock, FileCheck, Bus, Calendar, Briefcase, CheckCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '@/components/layout/Sidebar';
-import StatusToggle from '@/components/dashboard/StatusToggle';
 import MetricCard from '@/components/dashboard/MetricCard';
-import NextClassCard from '@/components/dashboard/NextClassCard';
 import BusMap from '@/components/logistics/BusMap';
-import AttendanceRing from '@/components/dashboard/AttendanceRing';
 import { db } from '@/lib/firebase';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, getDocs, orderBy, limit } from 'firebase/firestore';
+import { COLLECTIONS } from '@/schema/constants';
+import { getDayName, getDepartmentLabel, getLocalDateString, normalizeDepartment } from '@/schema/normalize';
+import type { TeacherUser } from '@/contexts/AuthContext';
 
 interface DashboardProps {
   onLogout: () => void;
-  user: {
-    uid: string;
-    full_name: string;
-    email: string;
-    role: string;
-    branch: string;
-  };
+  user: TeacherUser | null;
 }
 
 const Dashboard = ({ onLogout, user }: DashboardProps) => {
   const [pendingPasses, setPendingPasses] = useState(0);
   const [activeClasses, setActiveClasses] = useState(0);
+  const [attendanceAvg, setAttendanceAvg] = useState<number | null>(null);
+  const [movingBuses, setMovingBuses] = useState(0);
+  const [nextClass, setNextClass] = useState<{ subject: string; room: string; startTime: string } | null>(null);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!user.branch) return;
+  const dept = normalizeDepartment(user?.department || user?.branch);
 
-    // Listen for pending gate passes in branch
+  useEffect(() => {
+    if (!user?.uid) return;
+    const todayDate = getLocalDateString();
+
     const qPasses = query(
-      collection(db, "gate_passes"),
-      where("branch", "==", user.branch),
-      where("status", "==", "pending")
+      collection(db, COLLECTIONS.GATE_PASSES),
+      where('department', '==', dept),
+      where('status', '==', 'PENDING')
     );
     const unsubPasses = onSnapshot(qPasses, (snap) => setPendingPasses(snap.size));
 
-    // Listen for active classes in branch
-    const qClasses = query(
-      collection(db, "classes"),
-      where("isOn", "==", true)
+    const qSessions = query(
+      collection(db, COLLECTIONS.CLASS_SESSIONS),
+      where('department', '==', dept),
+      where('date', '==', todayDate),
+      where('status', '==', 'ON')
     );
-    const unsubClasses = onSnapshot(qClasses, (snap) => setActiveClasses(snap.size));
+    const unsubClasses = onSnapshot(qSessions, (snap) => setActiveClasses(snap.size));
+
+    const qAttendance = query(
+      collection(db, COLLECTIONS.ATTENDANCE),
+      where('department', '==', dept),
+      orderBy('date', 'desc'),
+      limit(200)
+    );
+    const unsubAtt = onSnapshot(qAttendance, (snap) => {
+      if (snap.empty) {
+        setAttendanceAvg(null);
+        return;
+      }
+      const present = snap.docs.filter((d) => String(d.data().status).toLowerCase() === 'present').length;
+      setAttendanceAvg(Math.round((present / snap.size) * 100));
+    });
+
+    const qTimetable = query(collection(db, COLLECTIONS.TIMETABLES), where('day', '==', getDayName()));
+    const unsubTimetable = onSnapshot(qTimetable, snap => {
+      const now = new Intl.DateTimeFormat('en-GB', { timeZone: import.meta.env.VITE_COLLEGE_TIMEZONE || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+      const upcoming = snap.docs.flatMap(d => d.data().slots || [])
+        .filter((slot: { teacherUid?: string; startTime?: string }) => slot.teacherUid === user.uid && slot.startTime && slot.startTime >= now)
+        .sort((a: { startTime: string }, b: { startTime: string }) => a.startTime.localeCompare(b.startTime));
+      setNextClass(upcoming[0] ? { subject: upcoming[0].subject, room: upcoming[0].room, startTime: upcoming[0].startTime } : null);
+    });
+
+    const unsubBuses = onSnapshot(collection(db, COLLECTIONS.BUSES), (snap) => {
+      const moving = snap.docs.filter((d) => String(d.data().status).toUpperCase() === 'MOVING').length;
+      setMovingBuses(moving);
+    });
 
     return () => {
       unsubPasses();
       unsubClasses();
+      unsubAtt();
+      unsubBuses();
+      unsubTimetable();
     };
-  }, [user.branch]);
+  }, [user?.uid, dept]);
 
   return (
     <div className="min-h-screen flex">
-      <Sidebar onLogout={onLogout} />
+      <Sidebar onLogout={onLogout} user={user} />
 
-      <main className="flex-1 ml-64 p-8 transition-all duration-300">
-        {/* Header */}
+      <main className="flex-1 lg:ml-64 p-6 md:p-8 transition-all duration-300">
         <motion.div
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -65,20 +96,19 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-3xl font-display font-bold text-foreground mb-2">
-                Welcome back, <span className="gradient-text">{user.full_name || 'Professor'}</span>
+                Welcome back, <span className="gradient-text">{user?.full_name || 'Professor'}</span>
               </h1>
               <p className="text-muted-foreground">
-                Overseeing <span className="text-primary font-medium">{user.branch}</span> Campus
+                Overseeing <span className="text-primary font-medium">{getDepartmentLabel(dept)}</span> Campus
               </p>
             </div>
             <div className="text-right hidden md:block">
-              <p className="text-xs text-muted-foreground uppercase tracking-widest font-bold">Secure ID</p>
-              <p className="text-sm font-mono text-primary/80">{user.uid.substring(0, 12)}...</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-widest font-bold">Faculty ID</p>
+              <p className="text-sm font-mono text-primary/80">{user?.uid?.substring(0, 12) || '---'}...</p>
             </div>
           </div>
         </motion.div>
 
-        {/* Advanced Modules Quick Access */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
           <motion.div
             whileHover={{ y: -5 }}
@@ -132,25 +162,14 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
           </motion.div>
         </div>
 
-        {/* Quick Toggle Section
-        <div className="mb-8">
-          <StatusToggle
-            initialStatus={false}
-            teacherId={user.uid}
-            teacherName={user.full_name}
-            subject="Advanced Data Structures"
-          />
-        </div> */}
-
-        {/* Metrics Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <MetricCard
-            title="Attendance Average"
-            value="87%"
-            subtitle="Current Period"
+            title="Recent Attendance Average"
+            value={attendanceAvg !== null ? `${attendanceAvg}%` : 'N/A'}
+            subtitle={attendanceAvg !== null ? 'Last 200 department records' : 'No records yet'}
             icon={Users}
-            trend="up"
-            trendValue="+3.2%"
+            trend={attendanceAvg !== null && attendanceAvg >= 75 ? 'up' : 'down'}
+            trendValue={attendanceAvg !== null ? (attendanceAvg >= 75 ? 'Healthy' : 'Low') : '---'}
             delay={0.1}
           />
           <MetricCard
@@ -158,55 +177,37 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
             value={pendingPasses.toString()}
             subtitle="Requires approval"
             icon={FileCheck}
-            trend={pendingPasses > 0 ? "up" : "down"}
-            trendValue={pendingPasses > 0 ? "Urgent" : "Clear"}
+            trend={pendingPasses > 0 ? 'up' : 'down'}
+            trendValue={pendingPasses > 0 ? 'Action Needed' : 'Clear'}
             delay={0.2}
           />
           <MetricCard
-            title="Active Hubs"
+            title="Classes Marked ON Today"
             value={activeClasses.toString()}
             subtitle="Live sessions"
             icon={Clock}
             delay={0.3}
           />
           <MetricCard
-            title="Security Status"
-            value="Verified"
-            subtitle="Gate 4 Active"
-            icon={ShieldCheck}
+            title="Active Buses"
+            value={movingBuses.toString()}
+            subtitle="Currently in transit"
+            icon={Bus}
             delay={0.4}
           />
         </div>
 
-        {/* Attendance Visualizer */}
-        {/* <div className="glass-card p-8 mb-8">
-          <div className="flex items-center justify-between mb-8">
-            <h3 className="text-xl font-display font-bold text-foreground">Live Attendance Visualization</h3>
-            <span className="text-xs bg-primary/10 text-primary px-3 py-1 rounded-full font-bold uppercase tracking-widest leading-none">Realtime Sync</span>
-          </div>
-          <div className="flex flex-wrap items-center justify-around gap-8">
-            <AttendanceRing percentage={87} label="Morning Shift" color="hsl(var(--primary))" />
-            <AttendanceRing percentage={92} label="Afternoon Shift" color="hsl(var(--success))" />
-            <AttendanceRing percentage={64} label="Evening Shift" color="hsl(var(--critical))" />
-            <AttendanceRing percentage={81} label="Total Average" color="hsl(var(--foreground))" />
-          </div>
-        </div> */}
+        <div className="glass-card p-5 mb-8">
+          <h3 className="font-semibold">Next Assigned Class</h3>
+          <p className="text-sm text-muted-foreground mt-1">{nextClass ? `${nextClass.subject} • ${nextClass.startTime} • ${nextClass.room || 'Room TBA'}` : 'No more assigned classes today.'}</p>
+        </div>
 
-        {/* Bottom Section
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <NextClassCard
-            subject="Advanced Data Structures"
-            time="10:30 AM - 12:00 PM"
-            room="Room 301, Block A"
-            students={45}
-            delay={0.5}
-          />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
           <BusMap />
-        </div> */}
-        {/* Announcements Section */}
-        <div className="mb-8">
-          <h3 className="text-xl font-display font-bold text-foreground mb-4">Latest Announcements</h3>
-          <AnnouncementsList />
+          <div className="glass-card p-6">
+            <h3 className="text-xl font-display font-bold text-foreground mb-4">Latest Announcements</h3>
+            <AnnouncementsList />
+          </div>
         </div>
       </main>
     </div>
@@ -214,41 +215,52 @@ const Dashboard = ({ onLogout, user }: DashboardProps) => {
 };
 
 const AnnouncementsList = () => {
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [announcements, setAnnouncements] = useState<Array<{ id: string; title: string; content: string; priority?: string }>>([]);
 
   useEffect(() => {
     const fetchAnnouncements = async () => {
-      const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
-      const { db } = await import("@/lib/firebase");
-      const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(3));
-      const snap = await getDocs(q);
-      setAnnouncements(snap.docs.map(d => d.data()));
+      try {
+        const q = query(collection(db, COLLECTIONS.ANNOUNCEMENTS), orderBy('createdAt', 'desc'), limit(3));
+        const snap = await getDocs(q);
+        setAnnouncements(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
+      } catch (err) {
+        console.error('Failed to load announcements:', err);
+      }
     };
     fetchAnnouncements();
   }, []);
 
-  if (announcements.length === 0) return <div className="glass-card p-4 text-muted-foreground text-sm">No announcements</div>;
+  if (announcements.length === 0) {
+    return <div className="text-muted-foreground text-sm">No announcements posted yet.</div>;
+  }
 
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      {announcements.map((ann, i) => (
-        <motion.div
-          key={i}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: i * 0.1 }}
-          className="glass-card p-4 border-l-4"
-          style={{ borderColor: ann.priority === 'urgent' ? 'hsl(var(--critical))' : 'hsl(var(--primary))' }}
-        >
-          <div className="flex justify-between items-start mb-2">
-            <h4 className="font-bold text-foreground">{ann.title}</h4>
-            {ann.priority === 'urgent' && <span className="text-[10px] bg-critical/20 text-critical px-2 py-0.5 rounded uppercase font-bold">Urgent</span>}
-          </div>
-          <p className="text-sm text-muted-foreground">{ann.content}</p>
-        </motion.div>
-      ))}
+    <div className="space-y-3">
+      {announcements.map((ann, i) => {
+        const isUrgent = String(ann.priority || '').toLowerCase() === 'urgent';
+        return (
+          <motion.div
+            key={ann.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.1 }}
+            className="p-4 rounded-xl bg-white/5 border-l-4"
+            style={{ borderColor: isUrgent ? 'hsl(var(--critical))' : 'hsl(var(--primary))' }}
+          >
+            <div className="flex justify-between items-start mb-1">
+              <h4 className="font-bold text-foreground">{ann.title}</h4>
+              {isUrgent && (
+                <span className="text-[10px] bg-critical/20 text-critical px-2 py-0.5 rounded uppercase font-bold">
+                  Urgent
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-muted-foreground">{ann.content}</p>
+          </motion.div>
+        );
+      })}
     </div>
   );
-}
+};
 
 export default Dashboard;

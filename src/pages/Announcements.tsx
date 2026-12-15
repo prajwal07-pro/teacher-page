@@ -3,8 +3,9 @@ import { motion } from 'framer-motion';
 import { Megaphone, Plus, Trash2, Edit2, Save, X, Calendar } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS } from '@/schema/constants';
 
 interface Announcement {
   id: string;
@@ -32,12 +33,12 @@ const Announcements = ({ user, onLogout }: AnnouncementsProps) => {
     title: '',
     content: '',
     priority: 'Normal',
-    targetAudience: 'All Students'
+    targetAudience: 'students'
   });
 
   // 1. Fetch Announcements Real-time
   useEffect(() => {
-    const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"));
+    const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(100));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const fetched: Announcement[] = [];
       snapshot.forEach((doc) => {
@@ -63,21 +64,27 @@ const Announcements = ({ user, onLogout }: AnnouncementsProps) => {
 
     try {
       if (editingId) {
-        // Update existing
-        const docRef = doc(db, "announcements", editingId);
+        const docRef = doc(db, COLLECTIONS.ANNOUNCEMENTS, editingId);
         await updateDoc(docRef, {
-          ...formData,
-          updatedAt: serverTimestamp()
+          title: formData.title.trim(),
+          content: formData.content.trim(),
+          priority: formData.priority.toLowerCase(),
+          targetAudience: formData.targetAudience,
+          updatedAt: serverTimestamp(),
         });
-        toast.success("Announcement updated");
+        toast.success('Announcement updated');
       } else {
-        // Create new
-        await addDoc(collection(db, "announcements"), {
-          ...formData,
-          authorName: user?.full_name || "Admin",
-          createdAt: serverTimestamp()
+        await addDoc(collection(db, COLLECTIONS.ANNOUNCEMENTS), {
+          title: formData.title.trim(),
+          content: formData.content.trim(),
+          priority: formData.priority.toLowerCase(),
+          targetAudience: formData.targetAudience,
+          authorUid: user?.uid || '',
+          authorName: user?.full_name || 'Faculty',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         });
-        toast.success("Announcement posted");
+        toast.success('Announcement posted');
       }
       resetForm();
     } catch (error) {
@@ -108,7 +115,7 @@ const Announcements = ({ user, onLogout }: AnnouncementsProps) => {
   };
 
   const resetForm = () => {
-    setFormData({ title: '', content: '', priority: 'Normal', targetAudience: 'All Students' });
+    setFormData({ title: '', content: '', priority: 'Normal', targetAudience: 'students' });
     setEditingId(null);
     setShowForm(false);
   };
@@ -159,10 +166,10 @@ const Announcements = ({ user, onLogout }: AnnouncementsProps) => {
                     value={formData.targetAudience}
                     onChange={e => setFormData({...formData, targetAudience: e.target.value})}
                   >
-                    <option className="bg-slate-900" value="All Students">All Students</option>
-                    <option className="bg-slate-900" value="Computer Science">Computer Science</option>
-                    <option className="bg-slate-900" value="Mechanical Engineering">Mechanical Engineering</option>
-                    <option className="bg-slate-900" value="Faculty Only">Faculty Only</option>
+                    <option className="bg-slate-900" value="students">All Students</option>
+                    <option className="bg-slate-900" value="CS">Computer Science</option>
+                    <option className="bg-slate-900" value="ME">Mechanical Engineering</option>
+                    <option className="bg-slate-900" value="faculty">Faculty Only</option>
                   </select>
                 </div>
               </div>

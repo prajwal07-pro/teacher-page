@@ -3,8 +3,10 @@ import { motion } from 'framer-motion';
 import { UserCheck, UserX, Clock, Calendar, Save, Filter, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
-import Sidebar from '@/components/layout/Sidebar'; 
+import { collection, query, where, getDocs, getDoc, setDoc, doc, serverTimestamp } from 'firebase/firestore';
+import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS, DEPARTMENTS, SEMESTERS } from '@/schema/constants';
+import { getDayName, getLocalDateString, getTimetableDocId, normalizeDepartment, normalizeSemester } from '@/schema/normalize'; 
 
 // Define Props
 interface AttendanceProps {
@@ -25,33 +27,36 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
   const [loading, setLoading] = useState(true);
   
   // Filters
-  const [selectedDept, setSelectedDept] = useState("Computer Science");
-  const [selectedSem, setSelectedSem] = useState("Sem 6");
+  const [selectedDept, setSelectedDept] = useState(normalizeDepartment(user?.department || DEPARTMENTS[0].code));
+  const [selectedSem, setSelectedSem] = useState('6');
   
+  const [slots, setSlots] = useState<Array<{ slotId: string; subject: string; startTime: string }>>([]);
+  const [selectedSlot, setSelectedSlot] = useState('');
   const [attendanceData, setAttendanceData] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const fetchStudents = async () => {
       try {
         const usersRef = collection(db, "users");
-        // Get all users with role 'student'
-        const q = query(usersRef, where("role", "==", "student"));
+        const constraints = [where("role", "==", "student")];
+        if (selectedDept !== "All") constraints.push(where("department", "==", selectedDept));
+        if (selectedSem !== "All") constraints.push(where("semester", "==", selectedSem));
+        const q = query(usersRef, ...constraints);
         
         const querySnapshot = await getDocs(q);
         const fetchedStudents: Student[] = [];
         
         querySnapshot.forEach((doc) => {
           const data = doc.data();
-          // SAFETY CHECK: Handle missing fields gracefully
-          const studentName = data.name || data.full_name || data.position_name || "Unknown Student";
-          const studentDept = data.department || data.branch || "General";
-          const studentSem = data.semester || "N/A";
+          const studentName = data.name || data.full_name || "Unknown Student";
+          const studentDept = normalizeDepartment(data.department || data.branch);
+          const studentSem = normalizeSemester(data.semester);
 
           fetchedStudents.push({ 
             uid: doc.id, 
             name: studentName,
             department: studentDept,
-            semester: String(studentSem), // Ensure it is a string
+            semester: studentSem,
             role: data.role || "student"
           });
         });
@@ -66,33 +71,27 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
     };
 
     fetchStudents();
-  }, []);
+  }, [selectedDept, selectedSem]);
 
-  // --- FIXED FILTER LOGIC ---
-  const filteredStudents = students.filter(student => {
-    // 1. Department Match (Case Insensitive)
-    const matchDept = selectedDept === "All" || 
-      (student.department && student.department.toLowerCase() === selectedDept.toLowerCase());
-    
-    // 2. Semester Match (Handles "2" vs "Sem 2")
-    let matchSem = false;
-    if (selectedSem === "All") {
-      matchSem = true;
-    } else {
-      // Normalize both to lowercase for safe comparison
-      const studentSem = student.semester?.toLowerCase() || "";
-      const filterSem = selectedSem.toLowerCase(); // e.g., "sem 2"
-      
-      // Extract just the number from the filter (e.g. "sem 2" -> "2")
-      const filterNumber = filterSem.replace("sem ", "").trim(); 
+  useEffect(() => {
+    if (selectedDept === 'All' || selectedSem === 'All') { setSlots([]); setSelectedSlot(''); return; }
+    let cancelled = false;
+    getDoc(doc(db, COLLECTIONS.TIMETABLES, getTimetableDocId(selectedDept, selectedSem, getDayName())))
+      .then(snap => {
+        if (cancelled) return;
+        const next = (snap.data()?.slots || []) as Array<{ slotId: string; subject: string; startTime: string }>;
+        setSlots(next);
+        setSelectedSlot(next[0]?.slotId || '');
+      })
+      .catch(() => { if (!cancelled) { setSlots([]); setSelectedSlot(''); toast.error('Could not load today\'s timetable'); } });
+    return () => { cancelled = true; };
+  }, [selectedDept, selectedSem]);
 
-      // Check if student data matches "sem 2" OR just "2"
-      matchSem = studentSem === filterSem || studentSem === filterNumber;
-    }
-
+  const filteredStudents = students.filter((student) => {
+    const matchDept = selectedDept === 'All' || student.department === normalizeDepartment(selectedDept);
+    const matchSem = selectedSem === 'All' || student.semester === normalizeSemester(selectedSem);
     return matchDept && matchSem;
   });
-  // --------------------------
 
   const handleAttendanceChange = (studentId: string, status: 'present' | 'absent') => {
     setAttendanceData(prev => ({
@@ -102,6 +101,9 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
   };
 
   const submitAttendance = async () => {
+    if (!selectedSlot || selectedDept === 'All' || selectedSem === 'All') { toast.warning('Select a scheduled class first'); return; }
+    const slot = slots.find(s => s.slotId === selectedSlot);
+    if (!slot) { toast.warning('Select a scheduled class first'); return; }
     const hasMarkedAny = filteredStudents.some(s => attendanceData[s.uid]);
     
     if (!hasMarkedAny) {
@@ -110,28 +112,34 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
     }
 
     try {
-      const attendanceRef = collection(db, "attendance");
-      const timestamp = new Date();
+      const todayDate = getLocalDateString();
+      const sessionId = `${todayDate}_${selectedSlot}`;
 
       const savePromises = filteredStudents.map(async (student) => {
         const status = attendanceData[student.uid];
-        if (!status) return; 
+        if (!status) return;
 
-        return addDoc(attendanceRef, {
-          studentId: student.uid,
+        const recordId = `${sessionId}_${student.uid}`;
+        return setDoc(doc(db, COLLECTIONS.ATTENDANCE, recordId), {
+          studentUid: student.uid,
           studentName: student.name,
+          teacherUid: user?.uid || '',
+          sessionId,
+          subjectId: selectedSlot,
+          subjectName: slot.subject,
           department: student.department,
           semester: student.semester,
-          className: `${selectedDept} - ${selectedSem}`,
-          status: status,
-          date: timestamp.toISOString(),
-          timestamp: serverTimestamp()
-        });
+          className: slot.subject,
+          status,
+          date: todayDate,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
       });
 
       await Promise.all(savePromises);
 
-      toast.success(`Attendance saved for ${selectedDept} - ${selectedSem}`);
+      toast.success(`Attendance saved for ${selectedDept} - Sem ${selectedSem}`);
       
       const newAttendanceData = { ...attendanceData };
       filteredStudents.forEach(s => delete newAttendanceData[s.uid]);
@@ -164,6 +172,14 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
           </div>
         </div>
 
+        <div className="glass-card p-4 flex flex-col gap-2">
+          <label htmlFor="attendance-slot" className="text-sm font-medium">Class to mark</label>
+          <select id="attendance-slot" value={selectedSlot} onChange={e => setSelectedSlot(e.target.value)} className="bg-background border border-border rounded-lg p-2" disabled={!slots.length}>
+            {!slots.length && <option value="">No scheduled classes today</option>}
+            {slots.map(slot => <option key={slot.slotId} value={slot.slotId}>{slot.subject} • {slot.startTime}</option>)}
+          </select>
+        </div>
+
         {/* Filter Controls */}
         <div className="glass-card p-4 flex flex-col md:flex-row gap-4 items-end md:items-center justify-between">
           <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
@@ -179,12 +195,11 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
                   onChange={(e) => setSelectedDept(e.target.value)}
                 >
                   <option className="bg-slate-900" value="All">All Departments</option>
-                  <option className="bg-slate-900" value="Computer Science">Computer Science</option>
-                  <option className="bg-slate-900" value="Mechanical Engineering">Mechanical Engineering</option>
-                  <option className="bg-slate-900" value="Electrical Engineering">Electrical Engineering</option>
-                  <option className="bg-slate-900" value="Information Technology">Information Technology</option>
-                  <option className="bg-slate-900" value="Civil Engineering">Civil Engineering</option>
-                  <option className="bg-slate-900" value="Biotechnology">Biotechnology</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept.code} className="bg-slate-900" value={dept.code}>
+                      {dept.label} ({dept.code})
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -200,8 +215,10 @@ const Attendance = ({ user, onLogout }: AttendanceProps) => {
                   onChange={(e) => setSelectedSem(e.target.value)}
                 >
                   <option className="bg-slate-900" value="All">All Semesters</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map(num => (
-                    <option key={num} className="bg-slate-900" value={`Sem ${num}`}>Sem {num}</option>
+                  {SEMESTERS.map((num) => (
+                    <option key={num} className="bg-slate-900" value={num}>
+                      Sem {num}
+                    </option>
                   ))}
                 </select>
               </div>

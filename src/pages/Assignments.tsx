@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Calendar, Plus, Trash2 } from 'lucide-react';
+import { Calendar, Plus, Trash2, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, getDocs, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, orderBy, where, limit, getDocs, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import Sidebar from '@/components/layout/Sidebar';
+import { COLLECTIONS, DEPARTMENTS, SEMESTERS } from '@/schema/constants';
+import { normalizeDepartment, normalizeSemester, toSafeDate } from '@/schema/normalize';
 
 // 1. Define the Interface (The format stored in Firestore)
 interface Assignment {
@@ -27,86 +29,116 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
     title: '',
     subject: '',
-    department: 'Computer Science',
-    semester: 'Sem 6',
+    department: normalizeDepartment(user?.department || DEPARTMENTS[0].code),
+    semester: '6',
     description: '',
     dueDate: '',
   });
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewSubmissions, setReviewSubmissions] = useState<Array<{ id: string; studentName: string; status: string; submittedAt?: unknown }>>([]);
+  const [reviewLoading, setReviewLoading] = useState(false);
 
-  // 2. Fetch Assignments from Firestore
   useEffect(() => {
-    fetchAssignments();
-  }, []);
+    const q = query(collection(db, COLLECTIONS.ASSIGNMENTS), where('teacherUid', '==', user.uid), orderBy('createdAt', 'desc'), limit(100));
+    const unsubAssign = onSnapshot(
+      q,
+      (querySnapshot) => {
+        const fetched = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Assignment));
+        setAssignments(fetched);
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Error fetching assignments:', error);
+        toast.error('Could not load assignments');
+        setLoading(false);
+      }
+    );
 
-  const fetchAssignments = async () => {
+    return () => {
+      unsubAssign();
+    };
+  }, [user.uid]);
+
+  const review = async (assignmentId: string) => {
+    if (reviewId === assignmentId) { setReviewId(null); return; }
+    setReviewId(assignmentId);
+    setReviewLoading(true);
     try {
-      const q = query(collection(db, "assignments"), orderBy("createdAt", "desc"));
-      const querySnapshot = await getDocs(q);
-      
-      const fetchedAssignments: Assignment[] = [];
-      querySnapshot.forEach((doc) => {
-        fetchedAssignments.push({ id: doc.id, ...doc.data() } as Assignment);
-      });
-      
-      setAssignments(fetchedAssignments);
-    } catch (error) {
-      console.error("Error fetching assignments:", error);
-      toast.error("Could not load assignments");
-    } finally {
-      setLoading(false);
-    }
+      const snap = await getDocs(query(collection(db, COLLECTIONS.SUBMISSIONS), where('assignmentId', '==', assignmentId)));
+      setReviewSubmissions(snap.docs.map(d => ({ id: d.id, studentName: d.data().studentName || 'Student', status: d.data().status || 'submitted', submittedAt: d.data().submittedAt })));
+    } catch { toast.error('Could not load submissions'); setReviewSubmissions([]); }
+    finally { setReviewLoading(false); }
   };
 
-  // 3. Store Assignment in Firestore
+  const editAssignment = (assignment: Assignment) => {
+    setEditingId(assignment.id);
+    setFormData({ title: assignment.title, subject: assignment.subject, department: normalizeDepartment(assignment.department), semester: normalizeSemester(assignment.semester), description: assignment.description, dueDate: toSafeDate(assignment.dueDate)?.toISOString().slice(0, 10) || '' });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.title || !formData.subject || !formData.dueDate) {
-      toast.error("Please fill in all required fields");
+      toast.error('Please fill in all required fields');
+      return;
+    }
+
+    const parsedDue = new Date(formData.dueDate);
+    if (Number.isNaN(parsedDue.getTime())) {
+      toast.error('Please enter a valid due date');
       return;
     }
 
     try {
-      await addDoc(collection(db, "assignments"), {
-        title: formData.title,
-        subject: formData.subject,
-        department: formData.department,
-        semester: formData.semester,
-        description: formData.description,
-        dueDate: formData.dueDate,
-        teacherName: user?.full_name || "Unknown Teacher",
-        createdAt: serverTimestamp()
+      const payload = {
+        title: formData.title.trim(),
+        subject: formData.subject.trim(),
+        department: normalizeDepartment(formData.department),
+        semester: normalizeSemester(formData.semester),
+        description: formData.description.trim(),
+        dueDate: Timestamp.fromDate(parsedDue),
+        updatedAt: serverTimestamp(),
+      };
+      if (editingId) await updateDoc(doc(db, COLLECTIONS.ASSIGNMENTS, editingId), payload);
+      else await addDoc(collection(db, COLLECTIONS.ASSIGNMENTS), {
+        ...payload,
+        teacherUid: user?.uid || '',
+        teacherName: user?.full_name || 'Faculty',
+        status: 'active',
+        createdAt: serverTimestamp(),
       });
 
-      toast.success("Assignment created successfully");
+      toast.success(editingId ? 'Assignment updated' : 'Assignment created');
+      setEditingId(null);
       setShowForm(false);
       setFormData({
         title: '',
         subject: '',
-        department: 'Computer Science',
-        semester: 'Sem 6',
+        department: normalizeDepartment(user?.department || DEPARTMENTS[0].code),
+        semester: '6',
         description: '',
-        dueDate: ''
+        dueDate: '',
       });
-      fetchAssignments(); 
     } catch (error) {
-      console.error("Error adding assignment:", error);
-      toast.error("Failed to create assignment");
+      console.error('Error adding assignment:', error);
+      toast.error('Failed to create assignment');
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this assignment?")) return;
+    if (!confirm('Are you sure you want to delete this assignment?')) return;
     try {
-      await deleteDoc(doc(db, "assignments", id));
-      toast.success("Assignment deleted");
-      fetchAssignments();
+      await deleteDoc(doc(db, COLLECTIONS.ASSIGNMENTS, id));
+      toast.success('Assignment deleted');
     } catch (error) {
-      toast.error("Failed to delete assignment");
+      toast.error('Failed to delete assignment');
     }
   };
 
@@ -123,7 +155,7 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
             <p className="text-muted-foreground">Create and manage class assignments</p>
           </div>
           <button 
-            onClick={() => setShowForm(!showForm)}
+            onClick={() => { setShowForm(!showForm); setEditingId(null); }}
             className="neo-button px-4 py-2 flex items-center gap-2 bg-primary text-primary-foreground"
           >
             {showForm ? 'Cancel' : 'Create Assignment'}
@@ -168,10 +200,9 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
                   value={formData.department}
                   onChange={e => setFormData({...formData, department: e.target.value})}
                 >
-                  <option className="bg-slate-900" value="Computer Science">Computer Science</option>
-                  <option className="bg-slate-900" value="Mechanical Engineering">Mechanical Engineering</option>
-                  <option className="bg-slate-900" value="Electrical Engineering">Electrical Engineering</option>
-                  <option className="bg-slate-900" value="Information Technology">Information Technology</option>
+                  {DEPARTMENTS.map(dept => (
+                    <option key={dept.code} className="bg-slate-900" value={dept.code}>{dept.label} ({dept.code})</option>
+                  ))}
                 </select>
               </div>
 
@@ -182,8 +213,8 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
                   value={formData.semester}
                   onChange={e => setFormData({...formData, semester: e.target.value})}
                 >
-                   {[1, 2, 3, 4, 5, 6, 7, 8].map(sem => (
-                     <option key={sem} className="bg-slate-900" value={`Sem ${sem}`}>Sem {sem}</option>
+                   {SEMESTERS.map(sem => (
+                     <option key={sem} className="bg-slate-900" value={sem}>Sem {sem}</option>
                    ))}
                 </select>
               </div>
@@ -210,7 +241,7 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
 
               <div className="md:col-span-2 flex justify-end">
                 <button type="submit" className="neo-button bg-primary text-primary-foreground px-6 py-2">
-                  Publish Assignment
+                  {editingId ? 'Save Assignment' : 'Publish Assignment'}
                 </button>
               </div>
             </form>
@@ -247,6 +278,12 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
                     </div>
                   </div>
                   
+                  <button type="button" onClick={() => review(assignment.id)} className="text-primary text-sm hover:underline">{reviewId === assignment.id ? 'Hide submissions' : 'Review completions'}</button>
+                  {reviewId === assignment.id && (
+                    <div className="rounded-lg border border-border p-3 text-sm space-y-1">
+                      {reviewLoading ? 'Loading...' : reviewSubmissions.length ? reviewSubmissions.map(sub => <p key={sub.id}>{sub.studentName} • {sub.status} • {toSafeDate(sub.submittedAt)?.toLocaleString() || 'Date unavailable'}</p>) : 'No submissions yet.'}
+                    </div>
+                  )}
                   <p className="text-muted-foreground text-sm line-clamp-2">
                     {assignment.description}
                   </p>
@@ -254,7 +291,7 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
                   <div className="flex items-center gap-6 text-sm text-muted-foreground pt-2">
                     <div className="flex items-center gap-2">
                       <Calendar className="w-4 h-4" />
-                      <span>Due: {new Date(assignment.dueDate).toLocaleDateString()}</span>
+                      <span>Due: {toSafeDate(assignment.dueDate)?.toLocaleDateString() || 'Date unavailable'}</span>
                     </div>
                     {assignment.teacherName && (
                       <div className="flex items-center gap-2">
@@ -268,6 +305,7 @@ const Assignments = ({ user, onLogout }: AssignmentsProps) => {
                 </div>
 
                 <div className="flex md:flex-col items-center justify-center gap-2 border-t md:border-t-0 md:border-l border-white/10 pt-4 md:pt-0 md:pl-6">
+                  <button onClick={() => editAssignment(assignment)} className="p-2 hover:bg-primary/10 hover:text-primary rounded-lg transition-colors" title="Edit Assignment"><Pencil className="w-5 h-5" /></button>
                   <button 
                      onClick={() => handleDelete(assignment.id)}
                      className="p-2 hover:bg-red-500/10 hover:text-red-500 rounded-lg transition-colors"
